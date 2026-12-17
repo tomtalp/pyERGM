@@ -757,7 +757,7 @@ def mple_reciprocity_logistic_regression_optimization(
     Optimize ERGM parameters using MPLE for reciprocity models.
 
     This function performs Maximum Pseudo-Likelihood Estimation for directed ERGMs
-    that contain reciprocity dependencies but are otherwise dyadic independent.
+    that contain reciprocity dependencies but are otherwise edge independent.
     Uses multinomial logistic regression over the 4 possible dyadic states.
 
     Parameters

@@ -17,7 +17,7 @@ class NumberOfBigIndegreeNodes(Metric):
     def __init__(self):
         super().__init__()
         self._is_directed = True
-        self._is_dyadic_independent = True
+        self._is_edge_independent = True
 
     def calculate(self, input_graph: np.ndarray):
         n = input_graph.shape[0]
@@ -54,7 +54,7 @@ Let's break down the steps in the above example -
 1. We began by creating a new class `NumberOfBigIndegreeNodes` that inherits from the `Metric` class.
 2. The `__init__()` function deals with 2 important attributes of the metric - 
     * `self._is_directed = True` indicates that the metric is designed to work with directed graphs.
-    * `self._is_dyadic_independent = True` indicates that the metric is dyadic independent, meaning that the existence of an edge `i -> j` does not depend on the presence of any other edge in the graph.  The fact that this is a dyadic independent metric means that `MPLE` can be performed for ERGM's using this metric.
+    * `self._is_edge_independent = True` indicates that the metric is edge independent, meaning that the existence of an edge `i -> j` does not depend on the presence of any other edge in the graph.  The fact that this is an edge-independent metric means that `MPLE` can be performed for ERGM's using this metric.
 3. The `calculate` function receives the input graph as a numpy adjacency matrix and calculates the number of nodes with in-degree greater than or equal to $\frac{n}{2}$ and returns a single scalar value.
 
 ## Supporting multiple statistics
@@ -69,7 +69,7 @@ class MetricWithMultipleStatistics(Metric):
     def __init__(self, indices_to_ignore=None):
         super().__init__()
         self._is_directed = True
-        self._is_dyadic_independent = True
+        self._is_edge_independent = True
         
         if indices_to_ignore is None:
             self._indices_to_ignore = []
@@ -97,7 +97,7 @@ class NumberOfConnectionsBetweenSameType(Metric):
     def __init__(self, exogenous_types):
         super().__init__()
         self._is_directed = True
-        self._is_dyadic_independent = True
+        self._is_edge_independent = True
         self._exogenous_types = exogenous_types
 
     def calculate(self, input_graph: np.ndarray):
@@ -159,5 +159,5 @@ It is recommended that you test the behavior of your metric to ensure that it be
 
 * Does the `calculate` method return the correct results?
 * Does the metric correctly implement the `indices_to_ignore` attributes? Namely, does a metric with multiple statistics allow for the exclusion of certain statistics?
-* If the metric is dyadic dependent, does it correctly implement the `dyadic_dependent` attribute, forcing the use of `MCMLE`?
+* If the metric is edge dependent, does it correctly set `_is_edge_independent = False`, forcing the use of `MCMLE`?
 

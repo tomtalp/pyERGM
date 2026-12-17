@@ -26,7 +26,7 @@ class Metric(ABC):
         # and should not change.
         self._name = name  # optional user-provided label for disambiguation
         self._is_directed = None
-        self._is_dyadic_independent = True
+        self._is_edge_independent = True
         self._n_nodes = None
         self._indices_to_ignore = None
         self.does_support_mask = False
@@ -296,7 +296,7 @@ class NumberOfEdges(Metric):
 
     def __init__(self, name: str | None = None):
         super().__init__(name=name)
-        self._is_dyadic_independent = True
+        self._is_edge_independent = True
         self.does_support_mask = True
 
     @staticmethod
@@ -433,7 +433,7 @@ class NumberOfTriangles(Metric):
 
     def __init__(self, name: str | None = None):
         super().__init__(name=name)
-        self._is_dyadic_independent = False
+        self._is_edge_independent = False
 
     @staticmethod
     def _get_triangle_divisor() -> int:
@@ -550,7 +550,7 @@ class BaseDegreeVector(Metric, ABC):
         self._indices_from_user = np.array(indices_from_user,
                                            dtype=int).copy() if indices_from_user is not None else None
         self._is_directed = is_directed
-        self._is_dyadic_independent = True
+        self._is_edge_independent = True
         self.does_support_mask = True
 
         self._summation_axis = summation_axis
@@ -825,7 +825,7 @@ class Reciprocity(Metric):
     def __init__(self, name: str | None = None):
         super().__init__(name=name)
         self._is_directed = True
-        self._is_dyadic_independent = False
+        self._is_edge_independent = False
 
     def calculate_for_sample(self, networks_sample: np.ndarray):
         n = networks_sample.shape[0]
@@ -876,7 +876,7 @@ class TotalReciprocity(Metric):
     def __init__(self, name: str | None = None):
         super().__init__(name=name)
         self._is_directed = True
-        self._is_dyadic_independent = False
+        self._is_edge_independent = False
 
     @staticmethod
     @njit
@@ -1499,7 +1499,7 @@ class MetricsCollection:
         if len(set(metric_names)) < len(metric_names):
             raise ValueError(f"Got at least 2 metrics with the same name - {metric_names}")
 
-        self._has_dyadic_dependent_metrics = any([not x._is_dyadic_independent for x in self.metrics])
+        self._has_edge_dependent_metrics = any([not x._is_edge_independent for x in self.metrics])
 
         self.is_directed = is_directed
         self.mask = None
@@ -1510,8 +1510,8 @@ class MetricsCollection:
 
         if OptimizationScheme.MPLE != self.choose_optimization_scheme() and self.mask is not None:
             raise NotImplementedError(
-                "Masking is currently supported only for dyadic independent models, but got the dyadic dependent "
-                f"metrics: {[str(m) for m in self.metrics if not m._is_dyadic_independent]}. Remove them from the "
+                "Masking is currently supported only for edge-independent models, but got the edge-dependent "
+                f"metrics: {[str(m) for m in self.metrics if not m._is_edge_independent]}. Remove them from the "
                 "model in order to use a mask."
             )
 
@@ -1526,11 +1526,11 @@ class MetricsCollection:
                                  f"masks!")
         self.n_nodes = n_nodes
 
-        if is_collinearity_distributed and self._has_dyadic_dependent_metrics:
+        if is_collinearity_distributed and self._has_edge_dependent_metrics:
             raise ValueError(
-                "Distributed optimization is only supported for dyadic-independent models. "
-                "This model contains dyadic-dependent metrics: "
-                f"{[str(m) for m in self.metrics if not m._is_dyadic_independent]}"
+                "Distributed optimization is only supported for edge-independent models. "
+                "This model contains edge-dependent metrics: "
+                f"{[str(m) for m in self.metrics if not m._is_edge_independent]}"
             )
 
         # Returns the number of features that are being calculated. Since a single metric might return more than one
@@ -1974,15 +1974,15 @@ class MetricsCollection:
 
         Notes
         -----
-        - MPLE: Maximum Pseudo-Likelihood Estimation, for dyadic independent metrics
+        - MPLE: Maximum Pseudo-Likelihood Estimation, for edge-independent metrics
         - MPLE_RECIPROCITY: Extended MPLE for models with only reciprocity dependence
         - MCMLE: Monte Carlo Maximum Likelihood Estimation, for complex dependencies
         """
-        if not self._has_dyadic_dependent_metrics:
+        if not self._has_edge_dependent_metrics:
             return OptimizationScheme.MPLE
         # The only edge dependence comes from reciprocal edges
         if not any(
-                [not x._is_dyadic_independent for x in self.metrics if
+                [not x._is_edge_independent for x in self.metrics if
                  str(x) not in ['total_reciprocity', 'reciprocity']]):
             return OptimizationScheme.MPLE_RECIPROCITY
         return OptimizationScheme.MCMLE

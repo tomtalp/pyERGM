@@ -188,8 +188,8 @@ class TestERGM(unittest.TestCase):
 
         self.thetas = {str(m): 1 for m in self.metrics}
 
-    def test_distributed_dyadic_dependent_raises(self):
-        """Test that distributed mode raises error for dyadic-dependent models"""
+    def test_distributed_edge_dependent_raises(self):
+        """Test that distributed mode raises error for edge-dependent models"""
 
         with self.assertRaises(ValueError):
             ERGM(
@@ -1114,8 +1114,8 @@ class TestMPLENoneHandling(unittest.TestCase):
         self.observed_network = np.random.randint(0, 2, (self.n_nodes, self.n_nodes))
         np.fill_diagonal(self.observed_network, 0)  # No self-loops
 
-    def test_dyadic_independent_multiple_metrics_with_none(self):
-        """Test dyadic-independent model with multiple metrics and observed_networks=None"""
+    def test_edge_independent_multiple_metrics_with_none(self):
+        """Test edge-independent model with multiple metrics and observed_networks=None"""
         model = ERGM(
             self.n_nodes,
             [NumberOfEdgesDirected(), InDegree(), OutDegree()],
@@ -1131,9 +1131,9 @@ class TestMPLENoneHandling(unittest.TestCase):
         self.assertTrue(np.all(probs >= 0))
         self.assertTrue(np.all(probs <= 1))
 
-    def test_dyadic_dependent_with_none_raises(self):
-        """Test that dyadic-dependent models raise error with observed_networks=None"""
-        # Create model with dyadic-dependent metric
+    def test_edge_dependent_with_none_raises(self):
+        """Test that edge-dependent models raise error with observed_networks=None"""
+        # Create model with edge-dependent metric
         model = ERGM(
             self.n_nodes,
             [NumberOfEdgesDirected(), Reciprocity()],
@@ -1149,12 +1149,12 @@ class TestMPLENoneHandling(unittest.TestCase):
 
         # Check error message content
         error_msg = str(context.exception)
-        self.assertIn("dyadic-dependent", error_msg)
+        self.assertIn("edge-dependent", error_msg)
         self.assertIn("reciprocity", error_msg.lower())
 
     def test_3d_array_handling_with_none_check(self):
         """Test that 3D array dimension extraction works correctly"""
-        # Create model with dyadic-independent metric
+        # Create model with edge-independent metric
         model = ERGM(
             self.n_nodes,
             [NumberOfEdgesDirected()],
@@ -1178,7 +1178,7 @@ class TestSamplingMethodAutoDetection(unittest.TestCase):
     """Tests for automatic sampling method detection in generate_networks_for_sample"""
 
     def test_auto_detect_exact_for_mple_model(self):
-        """MPLE models (dyadic-independent) should call _generate_exact_sample"""
+        """MPLE models (edge-independent) should call _generate_exact_sample"""
         n_nodes = 10
         model = ERGM(n_nodes, [NumberOfEdgesDirected(), InDegree()], is_directed=True)
 
@@ -1640,13 +1640,13 @@ class TestERGMEntropy(unittest.TestCase):
         """
         Test that MCMLE models correctly raise NotImplementedError for entropy calculation.
 
-        MCMLE models have dyadic-dependent terms (e.g., NumberOfTriangles)
+        MCMLE models have edge-dependent terms (e.g., NumberOfTriangles)
         that make exact entropy calculation intractable without sampling.
         """
         set_seed(46)
         n_nodes = 5
 
-        # Create model with dyadic-dependent metric (triangles)
+        # Create model with edge-dependent metric (triangles)
         metrics = [NumberOfEdgesDirected(), NumberOfTrianglesDirected()]
         model = ERGM(n_nodes=n_nodes, metrics_collection=metrics, is_directed=True)
 
