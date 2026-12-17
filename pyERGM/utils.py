@@ -56,14 +56,7 @@ def generate_erdos_renyi_matrix(n_nodes: int, p: float, is_directed: bool) -> np
     np.ndarray
         Adjacency matrix of shape (n_nodes, n_nodes) with no self-loops.
     """
-    matrix = generate_binomial_tensor(n_nodes, 1, p)[:, :, 0].astype(np.float64)
-
-    if not is_directed:
-        # Symmetrize: use upper triangle and mirror to lower
-        matrix = np.triu(matrix, k=1)
-        matrix = matrix + matrix.T
-
-    return matrix
+    return generate_binomial_tensor(n_nodes, 1, p, is_directed=is_directed)[:, :, 0].astype(np.float64)
 
 
 def construct_adj_mat_from_int(int_code: int, num_nodes: int, is_directed: bool) -> np.ndarray:
