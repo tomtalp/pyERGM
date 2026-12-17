@@ -596,6 +596,7 @@ class ERGM():
                 Xs = self._metrics_collection.prepare_mple_regressors()
                 preds = calc_logistic_regression_predictions(Xs, self._thetas).flatten()
                 self._exact_average_mat = self._rearrange_prediction_to_av_mat(preds)
+                preds = preds.reshape(-1, 1)
             log_like = calc_logistic_regression_predictions_log_likelihood(
                 preds,
                 flatten_square_matrix_to_edge_list(observed_network, self._is_directed)[mask].reshape(-1, 1),
@@ -605,7 +606,7 @@ class ERGM():
 
             # In case the user asks for individual likelihoods, return them in a format of a matrix.
             if reduction == Reduction.NONE:
-                return self._rearrange_prediction_to_av_mat(log_like)
+                return self._rearrange_prediction_to_av_mat(log_like.flatten())
             return log_like
 
         elif model_type == OptimizationScheme.MPLE_RECIPROCITY:

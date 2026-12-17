@@ -651,6 +651,62 @@ class TestERGM(unittest.TestCase):
         self.assertTrue(np.all(
             np.abs(test_model.get_mple_reciprocity_prediction() - train_model._exact_dyadic_distributions) < 1e-10))
 
+    def _assert_log_likelihoods_match(self, make_tested_model, reference_model, network):
+        for reduction in (Reduction.SUM, Reduction.NONE):
+            with self.subTest(reduction=reduction):
+                # A fresh tested model per reduction: the first likelihood call caches the edge probabilities.
+                # Same thetas and regressors on both sides. Measured relative disagreement: 0 (bit-identical).
+                np.testing.assert_allclose(
+                    make_tested_model().calc_model_log_likelihood(network, reduction=reduction),
+                    reference_model.calc_model_log_likelihood(network, reduction=reduction),
+                    rtol=1e-12,
+                )
+
+    def test_log_likelihood_with_initial_thetas_matches_fitted_model(self):
+        """A model given a fitted model's thetas via initial_thetas has the fitted model's log-likelihood."""
+        set_seed(4321)
+        n_nodes = 30
+        directed_nets = [generate_erdos_renyi_matrix(n_nodes, 0.2, True) for _ in range(2)]
+        undirected_nets = [generate_erdos_renyi_matrix(n_nodes, 0.2, False) for _ in range(2)]
+        mask = np.random.rand(n_nodes, n_nodes) < 0.7
+        mask[np.diag_indices(n_nodes)] = False
+
+        cases = {
+            "edges_directed": (lambda: [NumberOfEdgesDirected()], True, None, directed_nets),
+            "edges_undirected": (lambda: [NumberOfEdgesUndirected()], False, None, undirected_nets),
+            "edges_directed_masked": (lambda: [NumberOfEdgesDirected()], True, mask, directed_nets),
+            "edges_reciprocity": (lambda: [NumberOfEdgesDirected(), TotalReciprocity()], True, None, directed_nets),
+        }
+        for case_name, (make_metrics, is_directed, case_mask, (train_net, eval_net)) in cases.items():
+            with self.subTest(case=case_name):
+                fitted_model = ERGM(n_nodes, make_metrics(), is_directed=is_directed, mask=case_mask)
+                fitted_model.fit(train_net)
+                self._assert_log_likelihoods_match(
+                    lambda: ERGM(n_nodes, make_metrics(), is_directed=is_directed, mask=case_mask,
+                                 initial_thetas=fitted_model.get_model_parameters()),
+                    fitted_model,
+                    eval_net,
+                )
+
+    def test_log_likelihood_after_forced_mple_reciprocity_fit_of_independent_model(self):
+        """
+        An edges-only model fit with a forced MPLE_RECIPROCITY scheme has the log-likelihood of a model with the same
+        thetas whose edge probabilities were computed by get_mple_prediction.
+        """
+        set_seed(4321)
+        n_nodes = 30
+        train_net, eval_net = (generate_erdos_renyi_matrix(n_nodes, 0.2, True) for _ in range(2))
+
+        def fit_forced_model():
+            forced_model = ERGM(n_nodes, [NumberOfEdgesDirected()], is_directed=True)
+            forced_model.fit(train_net, optimization_scheme=OptimizationScheme.MPLE_RECIPROCITY)
+            return forced_model
+
+        reference_model = ERGM(n_nodes, [NumberOfEdgesDirected()], is_directed=True,
+                               initial_thetas=fit_forced_model().get_model_parameters())
+        reference_model.get_mple_prediction()
+        self._assert_log_likelihoods_match(fit_forced_model, reference_model, eval_net)
+
     def test_mcmle_multiple_observed_networks(self):
         set_seed(7653467)
         metrics = [NumberOfEdgesDirected(), InDegree(), TotalReciprocity()]
