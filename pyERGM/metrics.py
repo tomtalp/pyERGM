@@ -690,11 +690,11 @@ class InDegree(BaseDegreeVector):
     ) -> None:
         num_neurons = num_edges_to_num_nodes(edge_indices_mask.size, is_directed=True)
         in_deg_xs = np.tile(np.eye(num_neurons), (num_neurons, 1))[~np.eye(num_neurons, dtype=bool).flatten()]
-        in_deg_xs = self._handle_indices_to_ignore(in_deg_xs, axis=1)
+        in_deg_xs = self._handle_indices_to_ignore(in_deg_xs[np.where(edge_indices_mask)[0]], axis=1)
         # Looping rather than setting with the full mask directly is negligible for small arrays but much faster for
         # large arrays due too under-the-hood copies of large arrays.
-        for masked_idx, non_masked_idx in enumerate(np.where(edge_indices_mask)[0]):
-            Xs_out[masked_idx, feature_col_indices] = in_deg_xs[non_masked_idx]
+        for masked_idx, row in enumerate(in_deg_xs):
+            Xs_out[masked_idx, feature_col_indices] = row
 
 
 class OutDegree(BaseDegreeVector):
@@ -746,10 +746,10 @@ class OutDegree(BaseDegreeVector):
     ) -> None:
         num_neurons = num_edges_to_num_nodes(edge_indices_mask.size, is_directed=True)
         out_deg_xs = np.repeat(np.eye(num_neurons), num_neurons - 1, axis=0)
-        out_deg_xs = self._handle_indices_to_ignore(out_deg_xs, axis=1)
+        out_deg_xs = self._handle_indices_to_ignore(out_deg_xs[np.where(edge_indices_mask)[0]], axis=1)
         # See comment in InDegree.calculate_mple_regressors on loop performance.
-        for masked_idx, non_masked_idx in enumerate(np.where(edge_indices_mask)[0]):
-            Xs_out[masked_idx, feature_col_indices] = out_deg_xs[non_masked_idx]
+        for masked_idx, row in enumerate(out_deg_xs):
+            Xs_out[masked_idx, feature_col_indices] = row
 
 
 class UndirectedDegree(BaseDegreeVector):
@@ -806,10 +806,10 @@ class UndirectedDegree(BaseDegreeVector):
         i_indices, j_indices = np.triu_indices(num_nodes, k=1)
         deg_xs[row_selector, i_indices] = 1
         deg_xs[row_selector, j_indices] = 1
-        deg_xs = self._handle_indices_to_ignore(deg_xs, axis=1)
+        deg_xs = self._handle_indices_to_ignore(deg_xs[np.where(edge_indices_mask)[0]], axis=1)
         # See comment in InDegree.calculate_mple_regressors on loop performance.
-        for masked_idx, non_masked_idx in enumerate(np.where(edge_indices_mask)[0]):
-            Xs_out[masked_idx, feature_col_indices] = deg_xs[non_masked_idx]
+        for masked_idx, row in enumerate(deg_xs):
+            Xs_out[masked_idx, feature_col_indices] = row
 
 
 class Reciprocity(Metric):
@@ -964,7 +964,7 @@ class ExWeightNumEdges(Metric):
 
     def calc_change_score(self, current_network: np.ndarray, indices: tuple):
         sign = -1 if current_network[indices[0], indices[1]] else 1
-        return sign * self._handle_indices_to_ignore(self.edge_weights)[:, indices[0], indices[1]]
+        return sign * self._handle_indices_to_ignore(self.edge_weights[:, indices[0], indices[1]])
 
     def calculate(self, input: np.ndarray, mask: npt.NDArray[bool] | None = None):
         return self.calculate_for_sample(expand_net_dims(input), mask=mask)[..., -1]
