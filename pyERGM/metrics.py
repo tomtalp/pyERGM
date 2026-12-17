@@ -26,7 +26,12 @@ class Metric(ABC):
         # and should not change.
         self._name = name  # optional user-provided label for disambiguation
         self._is_directed = None
+        # Edge independence: the change statistic of an edge i->j doesn't depend on any other edge.
         self._is_edge_independent = True
+        # Dyad independence: the change statistics of the dyad {i, j} depend only on the dyad's own state (i->j and
+        # j->i). Implied by edge independence. None means unset; MetricsCollection then takes it from
+        # `_is_edge_independent`, so an edge-dependent metric is treated as dyad-dependent unless it says otherwise.
+        self._is_dyadic_independent = None
         self._n_nodes = None
         self._indices_to_ignore = None
         self.does_support_mask = False
@@ -434,6 +439,7 @@ class NumberOfTriangles(Metric):
     def __init__(self, name: str | None = None):
         super().__init__(name=name)
         self._is_edge_independent = False
+        self._is_dyadic_independent = False
 
     @staticmethod
     def _get_triangle_divisor() -> int:
@@ -826,6 +832,7 @@ class Reciprocity(Metric):
         super().__init__(name=name)
         self._is_directed = True
         self._is_edge_independent = False
+        self._is_dyadic_independent = True
 
     def calculate_for_sample(self, networks_sample: np.ndarray):
         n = networks_sample.shape[0]
@@ -877,6 +884,7 @@ class TotalReciprocity(Metric):
         super().__init__(name=name)
         self._is_directed = True
         self._is_edge_independent = False
+        self._is_dyadic_independent = True
 
     @staticmethod
     @njit
@@ -1499,7 +1507,15 @@ class MetricsCollection:
         if len(set(metric_names)) < len(metric_names):
             raise ValueError(f"Got at least 2 metrics with the same name - {metric_names}")
 
+        for x in self.metrics:
+            # The metrics are copies, so resolving an unset dyad flag here doesn't touch the user's objects.
+            if x._is_dyadic_independent is None:
+                x._is_dyadic_independent = x._is_edge_independent
+            elif x._is_edge_independent and not x._is_dyadic_independent:
+                raise ValueError(f"Metric `{str(x)}` is marked edge-independent but dyad-dependent, which is "
+                                 f"contradictory: edge independence implies dyad independence.")
         self._has_edge_dependent_metrics = any([not x._is_edge_independent for x in self.metrics])
+        self._has_dyadic_dependent_metrics = any([not x._is_dyadic_independent for x in self.metrics])
 
         self.is_directed = is_directed
         self.mask = None
@@ -1974,16 +1990,15 @@ class MetricsCollection:
 
         Notes
         -----
-        - MPLE: Maximum Pseudo-Likelihood Estimation, for edge-independent metrics
-        - MPLE_RECIPROCITY: Extended MPLE for models with only reciprocity dependence
-        - MCMLE: Monte Carlo Maximum Likelihood Estimation, for complex dependencies
+        - MPLE: Maximum Pseudo-Likelihood Estimation, if all metrics are edge-independent
+        - MPLE_RECIPROCITY: multi-class MPLE over dyad states, if the model is directed and all metrics are
+          dyad-independent (edges depend only on the reverse edge of the same dyad, as with reciprocity)
+        - MCMLE: Monte Carlo Maximum Likelihood Estimation, otherwise
         """
         if not self._has_edge_dependent_metrics:
             return OptimizationScheme.MPLE
-        # The only edge dependence comes from reciprocal edges
-        if not any(
-                [not x._is_edge_independent for x in self.metrics if
-                 str(x) not in ['total_reciprocity', 'reciprocity']]):
+        # In an undirected graph a dyad is a single edge, so an edge-dependent model is also dyad-dependent.
+        if self.is_directed and not self._has_dyadic_dependent_metrics:
             return OptimizationScheme.MPLE_RECIPROCITY
         return OptimizationScheme.MCMLE
 

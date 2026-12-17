@@ -1174,6 +1174,85 @@ class TestMPLENoneHandling(unittest.TestCase):
         self.assertEqual(probs.shape, (self.n_nodes, self.n_nodes))
 
 
+class MutualDyads(Metric):
+    """A custom metric with TotalReciprocity's statistic and configurable independence flags."""
+
+    def __init__(self, is_edge_independent=False, is_dyadic_independent=None, is_directed=True):
+        super().__init__()
+        self._is_directed = is_directed
+        self._is_edge_independent = is_edge_independent
+        # None leaves the dyad flag unset, as in a custom metric that doesn't mention it.
+        if is_dyadic_independent is not None:
+            self._is_dyadic_independent = is_dyadic_independent
+
+    def calculate_for_sample(self, networks_sample):
+        return TotalReciprocity().calculate_for_sample(networks_sample)
+
+
+class RenamedTotalReciprocity(TotalReciprocity):
+    def __str__(self):
+        return "mutual"
+
+
+class TestOptimizationSchemeSelection(unittest.TestCase):
+    n_nodes = 4
+
+    def _scheme(self, metrics, is_directed=True):
+        collection = MetricsCollection(metrics, is_directed=is_directed, n_nodes=self.n_nodes, fix_collinearity=False)
+        return collection.choose_optimization_scheme()
+
+    def test_built_in_metrics(self):
+        cases = [
+            ([NumberOfEdgesDirected()], True, OptimizationScheme.MPLE),
+            ([NumberOfEdgesDirected(), Reciprocity()], True, OptimizationScheme.MPLE_RECIPROCITY),
+            ([NumberOfEdgesDirected(), TotalReciprocity()], True, OptimizationScheme.MPLE_RECIPROCITY),
+            ([NumberOfEdgesDirected(), TotalReciprocity(), NumberOfTrianglesDirected()], True,
+             OptimizationScheme.MCMLE),
+            ([NumberOfEdgesUndirected(), NumberOfTrianglesUndirected()], False, OptimizationScheme.MCMLE),
+        ]
+        for metrics, is_directed, expected in cases:
+            with self.subTest(metrics=[str(m) for m in metrics]):
+                self.assertEqual(self._scheme(metrics, is_directed), expected)
+
+    def test_scheme_does_not_depend_on_metric_str(self):
+        self.assertEqual(self._scheme([NumberOfEdgesDirected(), RenamedTotalReciprocity()]),
+                         OptimizationScheme.MPLE_RECIPROCITY)
+
+    def test_custom_metric_dyadic_independence(self):
+        cases = [
+            (MutualDyads(is_dyadic_independent=True), OptimizationScheme.MPLE_RECIPROCITY),
+            # An edge-dependent metric that doesn't set the dyad flag is treated as dyad-dependent.
+            (MutualDyads(), OptimizationScheme.MCMLE),
+            (MutualDyads(is_dyadic_independent=False), OptimizationScheme.MCMLE),
+        ]
+        for metric, expected in cases:
+            with self.subTest(is_dyadic_independent=getattr(metric, "_is_dyadic_independent", "unset")):
+                self.assertEqual(self._scheme([NumberOfEdgesDirected(), metric]), expected)
+
+    def test_undirected_dyad_independent_metric_gets_mcmle(self):
+        self.assertEqual(
+            self._scheme([NumberOfEdgesUndirected(), MutualDyads(is_dyadic_independent=True, is_directed=False)],
+                         is_directed=False),
+            OptimizationScheme.MCMLE)
+
+    def test_edge_independent_dyad_dependent_raises(self):
+        with self.assertRaisesRegex(ValueError, "MutualDyads"):
+            self._scheme([MutualDyads(is_edge_independent=True, is_dyadic_independent=False)])
+
+    def test_custom_dyad_independent_metric_fits_like_total_reciprocity(self):
+        n_nodes = sampson_matrix.shape[0]
+        thetas = []
+        for reciprocity_metric in [TotalReciprocity(), MutualDyads(is_dyadic_independent=True)]:
+            model = ERGM(n_nodes, [NumberOfEdgesDirected(), reciprocity_metric], is_directed=True,
+                         fix_collinearity=False)
+            self.assertEqual(model._metrics_collection.choose_optimization_scheme(),
+                             OptimizationScheme.MPLE_RECIPROCITY)
+            self.assertTrue(model.fit(sampson_matrix).success)
+            thetas.append(model._thetas)
+        # Measured relative disagreement: 0 (both build the same regressors).
+        np.testing.assert_allclose(thetas[1], thetas[0], rtol=1e-10)
+
+
 class TestSamplingMethodAutoDetection(unittest.TestCase):
     """Tests for automatic sampling method detection in generate_networks_for_sample"""
 
@@ -1640,13 +1719,13 @@ class TestERGMEntropy(unittest.TestCase):
         """
         Test that MCMLE models correctly raise NotImplementedError for entropy calculation.
 
-        MCMLE models have edge-dependent terms (e.g., NumberOfTriangles)
+        MCMLE models have dyad-dependent terms (e.g., NumberOfTriangles)
         that make exact entropy calculation intractable without sampling.
         """
         set_seed(46)
         n_nodes = 5
 
-        # Create model with edge-dependent metric (triangles)
+        # Create model with dyad-dependent metric (triangles)
         metrics = [NumberOfEdgesDirected(), NumberOfTrianglesDirected()]
         model = ERGM(n_nodes=n_nodes, metrics_collection=metrics, is_directed=True)
 
@@ -1654,5 +1733,5 @@ class TestERGMEntropy(unittest.TestCase):
         with self.assertRaises(NotImplementedError) as context:
             model.calc_model_entropy()
 
-        self.assertIn("reciprocal", str(context.exception).lower(),
-                     msg="Error message should mention reciprocity limitation")
+        self.assertIn("dyad-independent", str(context.exception),
+                      msg="Error message should mention the dyad-independence limitation")

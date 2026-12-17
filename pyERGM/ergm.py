@@ -483,7 +483,7 @@ class ERGM():
             )
         else:
             raise ValueError(
-                "Cannot sample exactly from a model that has dependence that not comes from reciprocity"
+                "Cannot sample exactly from a dyad-dependent model"
             )
 
     def _generate_mple_based_seed(self) -> np.ndarray:
@@ -491,8 +491,8 @@ class ERGM():
         Generate a seed network for MCMC sampling using MPLE predictions.
 
         For edge-independent models: uses get_mple_prediction() directly.
-        For reciprocity models: uses get_mple_reciprocity_prediction().
-        For other edge-dependent models (MCMLE): uses get_mple_prediction()
+        For MPLE_RECIPROCITY (dyad-independent) models: uses get_mple_reciprocity_prediction().
+        For dyad-dependent models (MCMLE): uses get_mple_prediction()
         with a pseudo-observed ER(0.5) network to compute change statistics.
 
         Returns
@@ -521,7 +521,7 @@ class ERGM():
 
     def get_mple_reciprocity_prediction(self):
         """
-        Get the dyadic state probability distributions for reciprocity models.
+        Get the dyadic state probability distributions for MPLE_RECIPROCITY (directed, dyad-independent) models.
 
         Returns the probability distribution over the four possible dyadic states
         (no edges, i->j only, j->i only, or reciprocal) for each node pair.
@@ -534,7 +534,8 @@ class ERGM():
         Raises
         ------
         NotImplementedError
-            If the model is independent or has dependencies between non-reciprocal edges.
+            If the model's optimization scheme isn't MPLE_RECIPROCITY (it is edge-independent, undirected, or
+            dyad-dependent).
         """
         if self._metrics_collection.choose_optimization_scheme() == OptimizationScheme.MPLE_RECIPROCITY:
             if self._exact_dyadic_distributions is None:
@@ -543,8 +544,8 @@ class ERGM():
             return self._exact_dyadic_distributions
         else:
             raise NotImplementedError(
-                "get_mple_reciprocity_prediction can only be used for models containing reciprocity, and are otherwise "
-                "edge independent."
+                "get_mple_reciprocity_prediction can only be used for directed models that are edge-dependent but "
+                "dyad-independent (optimization scheme MPLE_RECIPROCITY)."
             )
 
     def calc_model_log_likelihood(
@@ -558,7 +559,7 @@ class ERGM():
 
         This method computes the log-likelihood for models fitted with MPLE or MPLE_RECIPROCITY.
         For edge-independent models (MPLE), it uses the exact probability predictions.
-        For reciprocity models, it uses the dyadic state distributions.
+        For MPLE_RECIPROCITY (dyad-independent) models, it uses the dyadic state distributions.
 
         Parameters
         ----------
@@ -580,7 +581,7 @@ class ERGM():
         ValueError
             If network dimensions are incorrect, or the network is non-binary or contains self-loops.
         NotImplementedError
-            If model has dependencies other than reciprocity.
+            If the model is dyad-dependent.
         """
         if observed_network.ndim != 2:
             raise ValueError(f"Expected a single connectivity matrix of shape (n, n), got {observed_network.shape}")
@@ -620,8 +621,8 @@ class ERGM():
                 log_base=log_base,
             )
         else:
-            raise NotImplementedError("Currently supporting likelihood calculations for models that are synaptic "
-                                      "independent or with reciprocal synapses dependent")
+            raise NotImplementedError("Currently supporting likelihood calculations only for edge-independent or "
+                                      "dyad-independent models")
 
     def calc_model_entropy(self, reduction: Reduction = Reduction.SUM, eps: float = 1e-10):
         """
@@ -629,7 +630,7 @@ class ERGM():
 
         Entropy measures the uncertainty in the model's probability distribution.
         For edge-independent models, computes entropy from edge probabilities.
-        For reciprocity models, computes entropy from dyadic state distributions.
+        For MPLE_RECIPROCITY (dyad-independent) models, computes entropy from dyadic state distributions.
 
         Parameters
         ----------
@@ -646,7 +647,7 @@ class ERGM():
         Raises
         ------
         NotImplementedError
-            If model has dependencies other than reciprocity.
+            If the model is dyad-dependent.
         """
         model_type = self._metrics_collection.choose_optimization_scheme()
         if model_type == OptimizationScheme.MPLE:
@@ -659,8 +660,7 @@ class ERGM():
             return calc_entropy_dyads_dists(exact_dyads_dist, reduction=reduction, eps=eps)
         else:
             raise NotImplementedError(
-                "Currently supporting entropy calculations for models that are synaptic independent or with reciprocal "
-                "synapses dependent"
+                "Currently supporting entropy calculations only for edge-independent or dyad-independent models"
             )
 
     def _validate_reshape_edge_weights(
@@ -874,8 +874,8 @@ class ERGM():
                 return OptimizationResult(success=success)
         elif optimization_scheme == OptimizationScheme.MPLE_RECIPROCITY:
             if not self._is_directed:
-                raise ValueError("There is not meaning for reciprocity in undirected graphs, "
-                                 "can't perform MPLE_RECIPROCITY optimization.")
+                raise ValueError("MPLE_RECIPROCITY models the 4 states of a directed dyad, so it can't be used for "
+                                 "undirected graphs.")
             self._thetas, success = self._mple_reciprocity_fit(observed_networks,
                                                                optimization_method=mple_optimization_method)
             logger.info("Done training model using MPLE_RECIPROCITY")

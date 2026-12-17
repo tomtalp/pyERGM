@@ -48,9 +48,9 @@ class pyERGM.ERGM(n_nodes, metrics_collection, is_directed, **kwargs)
 ```python
 pyERGM.ERGM.fit(observed_graph, **kwargs)
 ```
-Fit an ERGM model to a given graph with one of the two fitting methods - MPLE or MCMLE.
+Fit an ERGM model to a given graph with one of the fitting methods - MPLE, MPLE_RECIPROCITY or MCMLE.
 
-With the exception of edge-independent models, all models are fit using the MCMLE method. Edge-independent models are fit using the MPLE method, which simply amounts to running a logistic regression.
+Edge-independent models are fit using the MPLE method, which simply amounts to running a logistic regression. Directed models whose metrics are all dyad independent (e.g., edges and reciprocity) are fit using MPLE_RECIPROCITY, a multinomial logistic regression over the 4 states of each dyad. All other models are fit using the MCMLE method. See [Edge and dyad independence](../custom_metrics/#edge-and-dyad-independence).
 
 
 **Parameters**:

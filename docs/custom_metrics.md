@@ -17,7 +17,7 @@ class NumberOfBigIndegreeNodes(Metric):
     def __init__(self):
         super().__init__()
         self._is_directed = True
-        self._is_edge_independent = True
+        self._is_edge_independent = False
 
     def calculate(self, input_graph: np.ndarray):
         n = input_graph.shape[0]
@@ -54,7 +54,7 @@ Let's break down the steps in the above example -
 1. We began by creating a new class `NumberOfBigIndegreeNodes` that inherits from the `Metric` class.
 2. The `__init__()` function deals with 2 important attributes of the metric - 
     * `self._is_directed = True` indicates that the metric is designed to work with directed graphs.
-    * `self._is_edge_independent = True` indicates that the metric is edge independent, meaning that the existence of an edge `i -> j` does not depend on the presence of any other edge in the graph.  The fact that this is an edge-independent metric means that `MPLE` can be performed for ERGM's using this metric.
+    * `self._is_edge_independent = False` indicates that the metric is not edge independent: the change in the statistic caused by toggling an edge `i -> j` depends on other edges in the graph (here, on the other edges into `j`). Models using this metric are therefore fit with `MCMLE`. See [Edge and dyad independence](#edge-and-dyad-independence) below.
 3. The `calculate` function receives the input graph as a numpy adjacency matrix and calculates the number of nodes with in-degree greater than or equal to $\frac{n}{2}$ and returns a single scalar value.
 
 ## Supporting multiple statistics
@@ -151,6 +151,35 @@ class NumberOfBigIndegreeNodes(Metric):
         return "num_big_indegree_nodes"
 ```
 
+### Edge and dyad independence
+Two attributes describe how a metric's statistics depend on the graph, and together they decide how a model is fit when `optimization_scheme` is `AUTO` (the default):
+
+* `self._is_edge_independent` - the change statistic of an edge `i -> j` (the change in the statistic caused by toggling that edge) does not depend on any other edge. *Defaults to `True`*.
+* `self._is_dyadic_independent` - the change statistics of the dyad `{i, j}` depend only on the state of that dyad (the edges `i -> j` and `j -> i`), not on edges in other dyads. For example, toggling `i -> j` changes `TotalReciprocity` only if `j -> i` exists, so `TotalReciprocity` is dyad independent but not edge independent. Edge independence implies dyad independence. If left unset, the attribute takes the value of `_is_edge_independent`, so an edge-dependent metric is treated as dyad dependent unless it sets `self._is_dyadic_independent = True`. Setting `_is_edge_independent = True` together with `_is_dyadic_independent = False` raises a `ValueError`.
+
+The optimization scheme is chosen as follows -
+
+* If all metrics are edge independent, the model is fit with `MPLE` (a logistic regression over edges).
+* Otherwise, if the graph is directed and all metrics are dyad independent, the model is fit with `MPLE_RECIPROCITY` (a multinomial logistic regression over the 4 states of each dyad).
+* Otherwise, the model is fit with `MCMLE`.
+
+In both MPLE cases the pseudo-likelihood equals the likelihood, so the fit is the maximum likelihood estimate. In an undirected graph a dyad is a single edge, so an edge-dependent undirected model is fit with `MCMLE`.
+
+For example, a custom metric counting reciprocated dyads declares itself dyad independent, so a model with it and `NumberOfEdgesDirected` is fit with `MPLE_RECIPROCITY` -
+
+```python
+class MutualDyads(Metric):
+    def __init__(self):
+        super().__init__()
+        self._is_directed = True
+        self._is_edge_independent = False
+        self._is_dyadic_independent = True
+
+    def calculate_for_sample(self, networks_sample: np.ndarray):
+        # networks_sample has shape (n, n, sample_size)
+        return np.einsum("ijk,jik->k", networks_sample, networks_sample) / 2
+```
+
 ### Speeding up metric calculations
 TODO
 
@@ -159,5 +188,5 @@ It is recommended that you test the behavior of your metric to ensure that it be
 
 * Does the `calculate` method return the correct results?
 * Does the metric correctly implement the `indices_to_ignore` attributes? Namely, does a metric with multiple statistics allow for the exclusion of certain statistics?
-* If the metric is edge dependent, does it correctly set `_is_edge_independent = False`, forcing the use of `MCMLE`?
+* If the metric is edge dependent, does it set `_is_edge_independent = False`? If it is nevertheless dyad independent, does it set `_is_dyadic_independent = True` (allowing `MPLE_RECIPROCITY`), and are its change statistics for a dyad really unaffected by edges in other dyads?
 
