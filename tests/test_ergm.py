@@ -796,9 +796,7 @@ class TestERGM(unittest.TestCase):
     def test_e_2_e_training_with_mask_undirected(self):
         set_seed(389476)
         n = 20
-        data = generate_binomial_tensor(net_size=n, num_samples=3, p=0.1)
-        # symmetrize
-        data = np.round((data + data.transpose(1, 0, 2)) / 2)
+        data = generate_binomial_tensor(net_size=n, num_samples=3, p=0.1, is_directed=False)
         types = np.random.choice([1, 2, 3], size=n)
         positions = np.random.rand(n * 3).reshape(n, 3)
         metrics_to_mask = [
@@ -884,8 +882,7 @@ class TestERGM(unittest.TestCase):
         """
         set_seed(123456)
         n = 20
-        data = generate_binomial_tensor(net_size=n, num_samples=3, p=0.3)
-        data = np.round((data + data.transpose(1, 0, 2)) / 2)
+        data = generate_binomial_tensor(net_size=n, num_samples=3, p=0.3, is_directed=False)
         types = np.random.choice(['A', 'B', 'C'], size=n)
         positions = np.random.rand(n, 2)
 

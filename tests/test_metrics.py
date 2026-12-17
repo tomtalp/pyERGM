@@ -640,8 +640,7 @@ class TestDegreeMetrics(unittest.TestCase):
         set_seed(384976)
         ignored_indices = np.random.choice(n, 12, replace=False)
         undirected_degree_ignored_indices = UndirectedDegree(indices_from_user=ignored_indices)
-        global_mask = generate_binomial_tensor(net_size=n, num_samples=1)[..., -1]
-        global_mask = (global_mask + global_mask.T) // 2
+        global_mask = generate_binomial_tensor(net_size=n, num_samples=1, is_directed=False)[..., -1]
         global_mask = flatten_square_matrix_to_edge_list(global_mask, False).astype(bool)
         dummy_metrics_collection = MetricsCollection(
             metrics=[undirected_degree_ignored_indices], is_directed=False, n_nodes=n, mask=global_mask,
