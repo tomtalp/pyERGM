@@ -4,13 +4,16 @@ Generally speaking, any sort of statistic that can be calculated from a graph ca
 All you need to do is - 
 
 1. Create a new class that inherits from the `Metric` class
-2. Implement a `calculate` function that receives a graph and returns the calculated statistics.
+2. Implement a `calculate_for_sample` function that receives a sample of graphs and returns the calculated statistics for each of them.
+
+Once that is done, the metric's `calculate` function (inherited from `Metric`) calculates the statistics of a single graph.
 
 ## A first example
 
 Let's begin with a very simple metric, that counts the number of nodes in a directed graph, with in-degree $d \geq \frac{n}{2}$ - 
 
 ```python
+import numpy as np
 from pyERGM.metrics import Metric
 
 class NumberOfBigIndegreeNodes(Metric):
@@ -19,11 +22,12 @@ class NumberOfBigIndegreeNodes(Metric):
         self._is_directed = True
         self._is_edge_independent = False
 
-    def calculate(self, input_graph: np.ndarray):
-        n = input_graph.shape[0]
+    def calculate_for_sample(self, networks_sample: np.ndarray):
+        # networks_sample has shape (n, n, sample_size)
+        n = networks_sample.shape[0]
 
-        indeg = np.sum(input_graph, axis=0)
-        big_indegree_nodes = np.sum(indeg >= n/2)
+        indeg = np.sum(networks_sample, axis=0)  # shape (n, sample_size)
+        big_indegree_nodes = np.sum(indeg >= n/2, axis=0)  # shape (sample_size,)
 
         return big_indegree_nodes
 ``` 
@@ -55,68 +59,91 @@ Let's break down the steps in the above example -
 2. The `__init__()` function deals with 2 important attributes of the metric - 
     * `self._is_directed = True` indicates that the metric is designed to work with directed graphs.
     * `self._is_edge_independent = False` indicates that the metric is not edge independent: the change in the statistic caused by toggling an edge `i -> j` depends on other edges in the graph (here, on the other edges into `j`). Models using this metric are therefore fit with `MCMLE`. See [Edge and dyad independence](#edge-and-dyad-independence) below.
-3. The `calculate` function receives the input graph as a numpy adjacency matrix and calculates the number of nodes with in-degree greater than or equal to $\frac{n}{2}$ and returns a single scalar value.
+3. The `calculate_for_sample` function receives a sample of graphs as a numpy array of shape `(n, n, sample_size)`, where `networks_sample[:, :, k]` is the adjacency matrix of the `k`-th graph. It calculates the number of nodes with in-degree greater than or equal to $\frac{n}{2}$ in each graph, and returns a numpy array of shape `(sample_size,)` - one value per graph. pyERGM calls it on whole samples of graphs (e.g., the networks sampled during `MCMLE`), so it is worth computing all graphs at once with numpy operations over the last axis rather than looping over them.
+4. The inherited `calculate` function wraps a single adjacency matrix as a sample of size 1, calls `calculate_for_sample`, and returns the single value.
 
 ## Supporting multiple statistics
-Some metrics return multiple statistics. For example, the `InDegree` metric calculates the indegree of each node in the graph. To support multiple statistics, the `calculate` function should simply return a collection of statistics, instead of a scalar value. This can either be a list or a numpy array. 
+Some metrics return multiple statistics. For example, the `InDegree` metric calculates the indegree of each node in the graph. To support multiple statistics, a metric needs two things -
 
-Moreover, metrics with multiple statistics should also support the `indices_to_ignore` attribute, which allows pyERGM to exclude certain statistics from the calculation (see the [Introduction to graph metrics](../metrics/) page for more information). Your new metric should allow the user to pass a list of indices to ignore to the metric constructor, and it has to save it as `self._indices_to_ignore` - 
+* `calculate_for_sample` should return a numpy array of shape `(num_statistics, sample_size)` - one row per statistic, one column per graph. For a single graph, `calculate` then returns a vector of length `num_statistics`.
+* The metric should implement `_get_total_feature_count()`, which returns how many statistics it calculates. When the metric is part of a model, `self._n_nodes` holds the number of nodes in the graph.
+
+Moreover, metrics with multiple statistics should also support ignoring some of their statistics, which allows pyERGM to exclude them from the model (see the [Introduction to graph metrics](../metrics/) page for more information). Your new metric should allow the user to pass a list of indices to ignore to the metric constructor, and it has to save it as `self._indices_from_user`. When the metric is added to a model, pyERGM turns this list into a boolean mask, `self._indices_to_ignore`, and may add indices to it (e.g., to fix collinearity). `calculate_for_sample` should then pass its result through `self._handle_indices_to_ignore()`, which drops the rows of the ignored statistics.
+
+For example, a metric that calculates the out-degree of each node -
 
 ```python
 from copy import deepcopy
 
+import numpy as np
+from pyERGM.metrics import Metric
+
 class MetricWithMultipleStatistics(Metric):
-    def __init__(self, indices_to_ignore=None):
+    def __init__(self, indices_from_user=None):
         super().__init__()
         self._is_directed = True
         self._is_edge_independent = True
-        
-        if indices_to_ignore is None:
-            self._indices_to_ignore = []
-        else:
-            self._indices_to_ignore = deepcopy(indices_to_ignore)
+        self._indices_from_user = deepcopy(indices_from_user)
+
+    def _get_total_feature_count(self):
+        # One statistic per node
+        return self._n_nodes
+
+    def calculate_for_sample(self, networks_sample: np.ndarray):
+        statistics = np.sum(networks_sample, axis=1)  # shape (n, sample_size)
+        return self._handle_indices_to_ignore(statistics)
 ```
 
-
-Finally, the `calculate` method can use the `_indices_to_ignore` attribute to exclude certain statistics from the calculation - 
+which would then be used as follows -
 
 ```python
-def calculate(self, input_graph):
-    # Your calculation algorithm here
-    return np.delete(statistics, self._indices_to_ignore)
+W = np.array([
+    [0, 1, 0, 0],
+    [1, 0, 0, 1],
+    [1, 0, 0, 0],
+    [1, 0, 1, 0]
+])
+
+out_degrees = MetricWithMultipleStatistics()
+print(f"Out-degrees: {out_degrees.calculate(W)}")
 ```
 
+Output -
+```
+Out-degrees: [1 2 1 2]
+```
+
+As with the built-in metrics, the indices passed to the constructor take effect once the metric is part of a model.
+
 ## Creating exogenous metrics
-Metrics that use exogenous variables are based on the same principles as the previous example. The only difference is that the `__init__` method now receives a collection of exogenous variables that will be used in the `calculate` function. 
+Metrics that use exogenous variables are based on the same principles as the previous example. The only difference is that the `__init__` method now receives a collection of exogenous variables that will be used in the `calculate_for_sample` function. 
 
 As an example, let's create a directed metric that receives an exogenous type for each node, and counts the number of connections between nodes of the same type - 
 
 ```python
+import numpy as np
+from pyERGM.metrics import Metric
 
 class NumberOfConnectionsBetweenSameType(Metric):
     def __init__(self, exogenous_types):
         super().__init__()
         self._is_directed = True
         self._is_edge_independent = True
-        self._exogenous_types = exogenous_types
+        self._exogenous_types = np.asarray(exogenous_types)
 
-    def calculate(self, input_graph: np.ndarray):
-        n = input_graph.shape[0]
-        num_connections = 0
+    def calculate_for_sample(self, networks_sample: np.ndarray):
+        # same_type[i, j] is True if nodes i and j are of the same type
+        same_type = self._exogenous_types[:, None] == self._exogenous_types[None, :]
 
-        for i in range(n):
-            for j in range(n):
-                if self._exogenous_types[i] == self._exogenous_types[j] and input_graph[i, j] == 1:
-                    num_connections += 1
+        # For each graph in the sample, count the edges i -> j between nodes of the same type
+        num_connections = np.einsum("ijk,ij->k", networks_sample, same_type)
 
         return num_connections
-
 ```
 
 Now let's verify the behavior of the metric - 
 
 ```python
-
 W = np.array([
     [0, 1, 0, 0],
     [1, 0, 0, 1],
@@ -147,6 +174,8 @@ A metric should be named in a way that is descriptive of what it calculates. The
 
 ```python
 class NumberOfBigIndegreeNodes(Metric):
+    # __init__ and calculate_for_sample as above
+
     def __str__(self):
         return "num_big_indegree_nodes"
 ```
@@ -168,6 +197,9 @@ In both MPLE cases the pseudo-likelihood equals the likelihood, so the fit is th
 For example, a custom metric counting reciprocated dyads declares itself dyad independent, so a model with it and `NumberOfEdgesDirected` is fit with `MPLE_RECIPROCITY` -
 
 ```python
+import numpy as np
+from pyERGM.metrics import Metric
+
 class MutualDyads(Metric):
     def __init__(self):
         super().__init__()
@@ -186,7 +218,7 @@ TODO
 ## Testing your metric
 It is recommended that you test the behavior of your metric to ensure that it behaves as expected. This can be done by writing simple test functions and running them on a variety of graphs. Some things to consider when testing your metric -
 
-* Does the `calculate` method return the correct results?
-* Does the metric correctly implement the `indices_to_ignore` attributes? Namely, does a metric with multiple statistics allow for the exclusion of certain statistics?
+* Does the `calculate` method return the correct results? Does `calculate_for_sample` return, for a sample of graphs stacked along the last axis, the same results as `calculate` on each graph separately?
+* Does a metric with multiple statistics implement `_get_total_feature_count()` and correctly handle ignored indices? Namely, does it allow for the exclusion of certain statistics?
 * If the metric is edge dependent, does it set `_is_edge_independent = False`? If it is nevertheless dyad independent, does it set `_is_dyadic_independent = True` (allowing `MPLE_RECIPROCITY`), and are its change statistics for a dyad really unaffected by edges in other dyads?
 
