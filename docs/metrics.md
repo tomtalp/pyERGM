@@ -1,21 +1,23 @@
-Calculating a statistics vectors for a graph, $g(y)$, is a crucial component of ERGMs. 
+Calculating a statistics vector for a graph, $g(y)$, is a crucial component of ERGMs. 
 Formally, $g$ is a function that receives a graph and returns a vector $g(y) \in \mathbb{R}^q$ with some statistics on that graph. These statistics can be as simple as counting the number of edges in the graph, calculating the number of triangles, or even more complex statistics that depend on exogenous variables for each node.
 
 pyERGM provides a collection of metrics that can be used to calculate these statistics. These metrics are implemented as classes that inherit from the `Metric` class.
 
 ## The `Metric` class
-Every metric in pyERGM is inherited from the `Metric` class, which defines the interface for calculating statistics on a graph. All metrics implement a `calculate` function, which receives a graph and returns the calculated statistics.
+Every metric in pyERGM is inherited from the `Metric` class, which defines the interface for calculating statistics on graphs. The method a metric implements is `calculate_for_sample`, which calculates the statistics for a whole sample of graphs at once (see [Creating custom metrics](../custom_metrics/)). To calculate the statistics of a single graph, use the `calculate` method that every metric inherits from `Metric`.
 
 ```python
 pyERGM.metrics.Metric.calculate(input: np.ndarray)
 ```
 **Parameters**:
 
-* **input** (*np.ndarray*) - The input graph for which to calculate the statistics, represented as an adjacency matrix.
+* **input** (*np.ndarray*) - The input graph for which to calculate the statistics, represented as an adjacency matrix of shape `(n, n)`.
 
 **Returns**:
 
-* **result** (*np.ndarray*) - The calculated statistics vector of length $q \geq 1$, depending on how many  statistics the metric returns.
+* **result** (*scalar or np.ndarray*) - The calculated statistics. A metric with a single statistic (e.g., `NumberOfEdgesDirected`) returns a scalar, and a metric with multiple statistics (e.g., `InDegree`) returns a vector of length `num_statistics`. The metrics that weight edges by exogenous attributes (`NodeAttrSum`, `NodeAttrSumOut`, `NodeAttrSumIn` and `SumDistancesConnectedNeurons`) return a vector of length 1.
+
+`calculate_for_sample(networks_sample)` receives a sample of graphs as an array of shape `(n, n, sample_size)`, and returns an array of shape `(sample_size,)` for a metric with a single statistic, or `(num_statistics, sample_size)` for a metric with multiple statistics (`(1, sample_size)` for the exogenous-weighted metrics above).
 
 ### Examples
 #### Basic metrics
@@ -46,8 +48,8 @@ print(f"Total reciprocity: {total_reciprocity.calculate(W)}")
 
 Output:
 ```
-Number of edges: 6
-Total reciprocity: 1
+Number of edges: 6.0
+Total reciprocity: 1.0
 ```
 
 As expected, the graph has 6 edges and 1 reciprocal edge between nodes 1 and 2.
@@ -98,7 +100,7 @@ print(f"Sum of attributes: {node_attr_metric.calculate(W)}")
 
 Output:
 ```
-Sum of attributes: [13]
+Sum of attributes: [13.]
 ```
 
 Let's verify this calculation, by observing the attribute sum for every edge - 
@@ -115,8 +117,10 @@ It is often the case that an ERGM uses more than a single metric. To facilitate 
 When an ERGM is initialized, it receives a list of metrics. For example - 
     
 ```python
-
+from pyERGM import ERGM
 from pyERGM.metrics import NumberOfEdgesUndirected, NumberOfTrianglesUndirected
+
+num_nodes = 10
 metrics = [NumberOfEdgesUndirected(), NumberOfTrianglesUndirected()]
 model = ERGM(num_nodes, metrics, is_directed=False)
 ```
@@ -125,24 +129,23 @@ The `MetricsCollection` object is initialized behind the scenes by the ERGM cons
 
 
 ## Collinearity between metrics
-Collineraity is a common issue in regression models, where two or more variables have some form of linear relationship. The degree to which the variables are correlated varies from perfect collinearity, where a pair of variables is perfectly correlated, to weaker forms of collinearity, in which the variables are correlated but not perfectly so. Collinearity can lead to issues in the optimization process, as well as in the interpretation of the model's coefficients.
+Collinearity is a common issue in regression models, where two or more variables have some form of linear relationship. The degree to which the variables are correlated varies from perfect collinearity, where a pair of variables is perfectly correlated, to weaker forms of collinearity, in which the variables are correlated but not perfectly so. Collinearity can lead to issues in the optimization process, as well as in the interpretation of the model's coefficients.
 
-As an example, let's initialize a model with two metrics - one that counts the number of edges, and one that counts the degree of every node in the graph.
+As an example, let's take an undirected graph with 4 nodes, and calculate two metrics - one that counts the number of edges, and one that counts the degree of every node in the graph.
 
 1. `NumberOfEdgesUndirected`
 2. `UndirectedDegree`
 
 
 ```python
-
 from pyERGM.metrics import NumberOfEdgesUndirected, UndirectedDegree
 
 W = np.array([
-    [0, 1, 0],
-    [1, 0, 0],
-    [1, 0, 0],
+    [0, 1, 1, 1],
+    [1, 0, 1, 0],
+    [1, 1, 0, 0],
+    [1, 0, 0, 0],
 ])
-
 
 num_edges = NumberOfEdgesUndirected()
 degrees = UndirectedDegree()
@@ -153,86 +156,75 @@ print(f"Degrees: {degrees.calculate(W)}")
 
 Output:
 ```
-Number of edges: 3
-Degrees: [2, 1, 0]
+Number of edges: 4.0
+Degrees: [3 2 2 1]
 ```
 
-In this example, there exists perfect collinearity between the number of edges and degree profile of all nodes in the graph. By definition, in an undirected graph the sum of degrees equals the number of edges, deeming one of these regressors to be redundant. This means that any regression model that includes all the 4 regressons will have perfect collinearity, which can lead to issues in the optimization process. 
+In this example, there exists perfect collinearity between the number of edges and the degrees of the nodes. By definition, in an undirected graph the sum of degrees equals twice the number of edges, deeming one of these regressors to be redundant. This means that any regression model that includes all 5 regressors (the number of edges and the 4 degrees) will have perfect collinearity, which can lead to issues in the optimization process. 
 
-The most straightforward solution is to remove one of the conflicting metrics. pyERGM offers two ways to handle such issues - 
+The most straightforward solution is to remove one of the conflicting statistics. pyERGM offers two ways to handle such issues - 
 
-**Automatic removal** - The `MetricsCollection` class provides a tool for automatically detecting and removing collinear metrics. This is the default setting, and can be turned off with the `fix_collinearity=False` flag in the ERGM constructor. (*TODO - elaborate on the algorithm*).
+**Automatic removal** - The `MetricsCollection` class provides a tool for automatically detecting and removing collinear statistics. This is the default setting, and can be turned off with the `fix_collinearity=False` flag in the ERGM constructor. (*TODO - elaborate on the algorithm*).
 
-**Manual removal** - As the user building the model, you can manually remove metrics that you know are collinear. This can either be done in any of the following ways - 
+**Manual removal** - As the user building the model, you can manually remove statistics that you know are collinear, in either of the following ways - 
 
-1. <ins>Removing a full metric</ins> - Removing the metric from the list of metrics passed to the ERGM constructor is the most straightforward way to fix collinearity, but it might not always be the best solution. In the example above, the `NumberOfEdgesUndirected` metric seems more informative than the `UndirectedDegree` metric, so completely removing it might not be desired.
-2. <ins>Ignoring a specific metric statistic</ins> - Metrics with more than a single statistic have an `indices_to_ignore` attribute that can be used to ignore specific statistics within the metric. It is a list of indices that should be ignored when calculating the statistics vector, and is passed when initializing the metric. 
+1. <ins>Removing a full metric</ins> - Removing the metric from the list of metrics passed to the ERGM constructor is the most straightforward way to fix collinearity, but it might not always be the best solution. In the example above, removing `UndirectedDegree` loses the per-node degrees, and removing `NumberOfEdgesUndirected` loses a single, easily interpretable parameter, while ignoring a single degree (as described next) keeps both.
+2. <ins>Ignoring a specific metric statistic</ins> - The built-in metrics with a statistic per node or per type pair (`InDegree`, `OutDegree`, `UndirectedDegree`, `NumberOfEdgesTypesDirected` and `NumberOfEdgesTypesUndirected`) accept an `indices_from_user` argument in their constructor - a list of indices of statistics to ignore. The ignored statistics are excluded once the metric is part of a model (an `ERGM` or a `MetricsCollection`); calling the metric's `calculate` directly still returns all of its statistics.
 The order of indices within the metric depends on the metric type - 
     * If the metric statistics depend only on the graph's connectivity matrix (e.g. `UndirectedDegree`), the indices correspond to the original ordering of the nodes in the graph. 
-    * If the metric statistics depend on exogenous attributes, the indices correspond to the lexicographic ordering of the exogenous attributes passed to the metric, i.e. `sorted(external_attributes)`.
-    In a metric such as `NumberOfEdgesTypesDirected` that creates statistics for type pairs, the ordering is the lexicographic ordering of the cartesian product of the node types. For example if `external_attributes=["A", "A", "B"]`, the metric will produce features for type pairs `["AA", "AB", "BA", "BB"]`, in a lexicographical ordering.
+    * If the metric statistics depend on exogenous attributes, the indices correspond to the lexicographic ordering of the unique values of the exogenous attributes passed to the metric, i.e. `sorted(set(external_attributes))`.
+    In a metric such as `NumberOfEdgesTypesDirected` that creates statistics for type pairs, the ordering is the lexicographic ordering of the cartesian product of the node types. For example if `external_attributes=["A", "A", "B"]`, the metric will produce features for type pairs `["AA", "AB", "BA", "BB"]`, in a lexicographical ordering. In `NumberOfEdgesTypesUndirected` the pairs are unordered, so each pair appears once - `["AA", "AB", "BB"]`.
 
 
 Let's see how we could have fixed the collinearity issue in the previous example.
 
 **Automatic fixing** - 
 ```python
+from pyERGM import ERGM
 from pyERGM.metrics import NumberOfEdgesUndirected, UndirectedDegree
-from pyERGM.metrics import MetricsCollection
-
-W = np.array([
-    [0, 1, 0],
-    [1, 0, 0],
-    [1, 0, 0],
-])
 
 num_edges = NumberOfEdgesUndirected()
 degrees = UndirectedDegree()
 
-metrics = MetricsCollection(metrics=[num_edges, degrees], is_directed=False, n_nodes=3, fix_collinearity=True)
+model = ERGM(4, [num_edges, degrees], is_directed=False, fix_collinearity=True)
 ```
 
-which will output - 
-```
-Removing the 0 feature of undirected_degree to fix multi-collinearity
-```
-telling us that the 0-th idx feature of the `UndirectedDegree` metric was removed to fix the collinearity issue. We can also verify this by running - 
+The collinearity fixer removed the 0-th feature of the `UndirectedDegree` metric (if logging is enabled at the `INFO` level, e.g., with `pyERGM.set_log_level("INFO")`, it logs `Removing the 0 feature of undirected_degree`). We can verify this by running - 
 
 ```python
-print(f"Ignored features - ")
-print(metrics.get_ignored_features())
+print("Ignored features -")
+print(model.get_ignored_features())
 
-print(f"Remaining features")
-print(metrics.get_parameter_names())
+print("Remaining features -")
+print(tuple(model.get_model_parameters().keys()))
 ```
 
 with outputs -
 ```
 Ignored features -
 ('undirected_degree_1',)
-Remaining features
-('num_edges_undirected', 'undirected_degree_2', 'undirected_degree_3')
+Remaining features -
+('num_edges_undirected', 'undirected_degree_2', 'undirected_degree_3', 'undirected_degree_4')
 ```
+
+Note that the names of the features are 1-based (`undirected_degree_1` is the degree of node 0).
 
 **Ignoring the first statistic in** `UndirectedDegree` -
 ```python
+from pyERGM import ERGM
 from pyERGM.metrics import NumberOfEdgesUndirected, UndirectedDegree
 
-W = np.array([
-    [0, 1, 0],
-    [1, 0, 0],
-    [1, 0, 0],
-])
-
 num_edges = NumberOfEdgesUndirected()
-degrees = UndirectedDegree(indices_to_ignore=[0])
+degrees = UndirectedDegree(indices_from_user=[0])
 
-print(f"Number of edges: {num_edges.calculate(W)}")
-print(f"Degrees: {degrees.calculate(W)}")
+model = ERGM(4, [num_edges, degrees], is_directed=False, fix_collinearity=False)
+
+print(f"Model features: {tuple(model.get_model_parameters().keys())}")
+print(f"Model statistics: {model.calculate_statistics(W)}")
 ```
 
 Output:
 ```
-Number of edges: 3
-Degrees: [1, 0]
+Model features: ('num_edges_undirected', 'undirected_degree_2', 'undirected_degree_3', 'undirected_degree_4')
+Model statistics: [4. 2. 2. 1.]
 ```
