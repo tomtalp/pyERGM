@@ -1636,11 +1636,7 @@ class MetricsCollection:
             feature_idx += n_features
 
     def calc_statistics_for_binomial_tensor_local(self, tensor_size, p=0.5):
-        sample = generate_binomial_tensor(self.n_nodes, tensor_size, p=p)
-
-        # Symmetrize samples if not directed
-        if not self.is_directed:
-            sample = np.round((sample + sample.transpose(1, 0, 2)) / 2)
+        sample = generate_binomial_tensor(self.n_nodes, tensor_size, p=p, is_directed=self.is_directed)
 
         # Calculate the features of the sample
         return self.calculate_sample_statistics(sample)

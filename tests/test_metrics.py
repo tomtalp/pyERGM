@@ -1891,6 +1891,20 @@ class TestMetricsCollection(unittest.TestCase):
         self.assertEqual(spy.call_args.args[1], 2 * 2 * n)
         self.assertEqual(collection.num_of_features, 2 * n - 1)
 
+    def test_calc_statistics_for_binomial_tensor_local_edge_count(self):
+        set_seed(3498761)
+        n, num_samples, p = 30, 200, 0.5
+        # Allowed deviation of the mean edge count from its expectation, in binomial standard errors.
+        num_std_errs = 5
+        for is_directed, edges_metric in [(True, NumberOfEdgesDirected()), (False, NumberOfEdgesUndirected())]:
+            with self.subTest(is_directed=is_directed):
+                collection = MetricsCollection([edges_metric], is_directed=is_directed, n_nodes=n,
+                                               fix_collinearity=False)
+                num_edges = collection.calc_statistics_for_binomial_tensor_local(num_samples, p=p)[0]
+                num_possible_edges = collection.calculate_statistics(np.ones((n, n)) - np.eye(n))[0]
+                std_err = np.sqrt(num_possible_edges * p * (1 - p) / num_samples)
+                self.assertLess(abs(num_edges.mean() - p * num_possible_edges), num_std_errs * std_err)
+
     def test_calculate_statistics(self):
         # Test undirected graphs
         metrics = [NumberOfEdgesUndirected(), NumberOfTrianglesUndirected()]
