@@ -982,7 +982,8 @@ class ExWeightNumEdges(Metric):
     def calculate_for_sample(self, networks_sample: np.ndarray, mask: npt.NDArray[bool] | None = None):
         if mask is not None:
             mask = reshape_flattened_off_diagonal_elements_to_square(mask, self._is_directed)
-        res = self._numba_calculate_for_sample(networks_sample, self.edge_weights, mask)
+        # numba supports reshape only on contiguous arrays; this copies only when needed (e.g. slices, transposes).
+        res = self._numba_calculate_for_sample(np.ascontiguousarray(networks_sample), self.edge_weights, mask)
         if not self._is_directed:
             res = res / 2
         return self._handle_indices_to_ignore(res)

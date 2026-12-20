@@ -1456,6 +1456,22 @@ class TestNodeAttrSums(unittest.TestCase):
         calculated_stats_with_mask = metric_in.calculate_for_sample(sample, mask)
         self.assertTrue(np.all(calculated_stats_with_mask == calculated_stats_masked_sample))
 
+    def test_non_contiguous_input(self):
+        n = 5
+        set_seed(73452)
+        node_attributes = np.random.rand(n)
+        for is_directed in (True, False):
+            metric = NodeAttrSum(node_attributes, is_directed=is_directed)
+            sample = generate_binomial_tensor(n, 4, is_directed=is_directed)
+            for label, calc, networks in [
+                ("slice", metric.calculate, sample[..., 0]),
+                ("transpose", metric.calculate, sample[..., 0].copy().T),
+                ("strided sample", metric.calculate_for_sample, sample[..., ::2]),
+            ]:
+                with self.subTest(is_directed=is_directed, input=label):
+                    self.assertFalse(networks.flags.c_contiguous)
+                    np.testing.assert_array_equal(calc(networks), calc(np.ascontiguousarray(networks)))
+
     def test_calc_change_score(self):
         W_off = np.zeros((3, 3))
         W_on = np.ones((3, 3))
