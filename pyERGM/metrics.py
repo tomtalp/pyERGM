@@ -1019,9 +1019,12 @@ class ExWeightNumEdges(Metric):
             up_triangle_indices = np.triu_indices(num_nodes, k=1)
             ex_weight_num_edges_xs = self.edge_weights[:, up_triangle_indices[0],
                                      up_triangle_indices[1]].transpose()
+        ex_weight_num_edges_xs = self._handle_indices_to_ignore(
+            ex_weight_num_edges_xs[np.where(edge_indices_mask)[0]], axis=1
+        )
         # See comment in InDegree.calculate_mple_regressors on loop performance.
-        for masked_idx, non_masked_idx in enumerate(np.where(edge_indices_mask)[0]):
-            Xs_out[masked_idx, feature_col_indices] = ex_weight_num_edges_xs[non_masked_idx]
+        for masked_idx, row in enumerate(ex_weight_num_edges_xs):
+            Xs_out[masked_idx, feature_col_indices] = row
 
 
 class NumberOfEdgesTypes(Metric):

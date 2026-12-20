@@ -1673,6 +1673,57 @@ class TestNodeAttrSums(unittest.TestCase):
         metric_both.calculate_mple_regressors(regressors, np.array([0]), edge_indices_mask=mask)
         self.assertTrue(np.all(regressors == expected_regressors_3_masked))
 
+
+class _MultiWeightAttrMetric(ExWeightNumEdges):
+    """An ExWeightNumEdges with several (symmetric) weight matrices that accepts `indices_from_user`."""
+
+    def __init__(self, exogenous_attr, is_directed, indices_from_user=None):
+        self._indices_from_user = indices_from_user
+        super().__init__(exogenous_attr)
+        self._is_directed = is_directed
+
+    def _calc_edge_weights(self):
+        a = np.asarray(self.exogenous_attr, dtype=float)
+        self.edge_weights = np.stack([np.add.outer(a, a), np.outer(a, a), np.add.outer(a ** 2, a ** 2)])
+        self.edge_weights[:, np.arange(a.size), np.arange(a.size)] = 0
+
+    def _get_num_weight_mats(self):
+        return 3
+
+    def __str__(self):
+        return "multi_weight_attr"
+
+
+class TestExWeightNumEdgesIgnoredIndices(unittest.TestCase):
+    def test_mple_regressors_masked_ignored_indices(self):
+        n = 12
+        set_seed(9348)
+        attr = np.random.rand(n)
+        for is_directed in (True, False):
+            with self.subTest(is_directed=is_directed):
+                global_mask = flatten_square_matrix_to_edge_list(
+                    generate_binomial_tensor(n, 1, is_directed=is_directed)[..., -1], is_directed
+                ).astype(bool)
+                metrics_collection = MetricsCollection(
+                    [_MultiWeightAttrMetric(attr, is_directed, indices_from_user=[1])], is_directed, n,
+                    fix_collinearity=False, mask=global_mask,
+                )
+                metric = metrics_collection.metrics[0]
+                self.assertEqual(metrics_collection.num_of_features, metric._get_total_feature_count() - 1)
+
+                edge_indices_lims = (3, 17)
+                Xs = metrics_collection.prepare_mple_regressors(edge_indices_lims=edge_indices_lims)
+
+                # The base-class regressors are the metric's own (filtered) change scores, edge by edge.
+                expected_xs = np.zeros_like(Xs)
+                Metric.calculate_mple_regressors(
+                    metric, expected_xs, np.arange(metrics_collection.num_of_features),
+                    metrics_collection._get_mple_data_chunk_mask(edge_indices_lims), np.zeros((n, n)),
+                )
+                self.assertTrue(np.any(expected_xs))
+                np.testing.assert_array_equal(Xs, expected_xs)
+
+
 class TestMetricsCollection(unittest.TestCase):
 
     def test_get_effective_feature_count(self):
