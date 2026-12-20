@@ -2565,6 +2565,29 @@ class TestReciprocity(unittest.TestCase):
         self.assertEqual(Xs[5, 1], 0, "Edge (2,1): doesn't affect pair(0,2)")
         self.assertEqual(Xs[5, 2], 1, "Edge (2,1): pair(1,2) would be reciprocal (W[1,2]=1)")
 
+    def test_reciprocity_ignored_indices(self):
+        n = 6
+        ignored_indices = [0, 4, 9]
+        set_seed(52398)
+        full = MetricsCollection([Reciprocity()], is_directed=True, n_nodes=n, fix_collinearity=False)
+        filtered = MetricsCollection([Reciprocity(indices_from_user=ignored_indices)], is_directed=True, n_nodes=n,
+                                     fix_collinearity=False)
+        kept = np.delete(np.arange(full.num_of_features), ignored_indices)
+        self.assertEqual(filtered.num_of_features, kept.size)
+
+        sample = generate_binomial_tensor(n, 5)
+        np.testing.assert_array_equal(filtered.calculate_sample_statistics(sample),
+                                      full.calculate_sample_statistics(sample)[kept])
+
+        net = sample[..., 0]
+        for i, j in zip(*np.where(~np.eye(n, dtype=bool))):
+            with self.subTest(edge=(i, j)):
+                np.testing.assert_array_equal(filtered.calc_change_scores(net, (i, j)),
+                                              full.calc_change_scores(net, (i, j))[kept])
+
+        np.testing.assert_array_equal(filtered.prepare_mple_reciprocity_regressors(),
+                                      full.prepare_mple_reciprocity_regressors()[..., kept])
+
 
 class TestNumberOfTrianglesMPLE(unittest.TestCase):
     """Test MPLE regressors for NumberOfTriangles."""

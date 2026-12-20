@@ -651,6 +651,19 @@ class TestERGM(unittest.TestCase):
         self.assertTrue(np.all(
             np.abs(test_model.get_mple_reciprocity_prediction() - train_model._exact_dyadic_distributions) < 1e-10))
 
+    def test_reciprocity_with_collinear_total_reciprocity(self):
+        set_seed(8723)
+        n_nodes = 6
+        # TotalReciprocity is the sum of Reciprocity, so the collinearity fixer drops one Reciprocity statistic.
+        model = ERGM(n_nodes, [NumberOfEdgesDirected(), Reciprocity(), TotalReciprocity()], is_directed=True)
+        ignored = model.get_ignored_features()
+        self.assertEqual(len(ignored), 1)
+        self.assertTrue(ignored[0].startswith(f"{Reciprocity()}_"))
+
+        net = generate_binomial_tensor(n_nodes, 1)
+        self.assertEqual(model.calculate_statistics(net[..., 0]).shape, (model._metrics_collection.num_of_features,))
+        self.assertTrue(model.fit(net).success)
+
     def _assert_log_likelihoods_match(self, make_tested_model, reference_model, network):
         for reduction in (Reduction.SUM, Reduction.NONE):
             with self.subTest(reduction=reduction):

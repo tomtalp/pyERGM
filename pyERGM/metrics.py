@@ -823,13 +823,23 @@ class Reciprocity(Metric):
     Returns
     -------
     The metric returns a vector where 1 indicates reciprocal connection and 0 otherwise.
+
+    Parameters
+    ----------
+    indices_from_user : array-like, optional
+        Indices of node pairs (in the order of `np.triu_indices(n, 1)`) whose reciprocity indicators should be
+        excluded from the feature vector to avoid multicollinearity.
+    name : str, optional
+        Optional name for this metric instance to avoid conflicts with other metrics of the same type.
     """
 
     def __str__(self):
         return "reciprocity"
 
-    def __init__(self, name: str | None = None):
+    def __init__(self, indices_from_user: Sequence[int] | None = None, name: str | None = None):
         super().__init__(name=name)
+        self._indices_from_user = np.array(indices_from_user,
+                                           dtype=int).copy() if indices_from_user is not None else None
         self._is_directed = True
         self._is_edge_independent = False
         self._is_dyadic_independent = True
@@ -841,7 +851,7 @@ class Reciprocity(Metric):
         reciprocal = networks_sample * np.transpose(networks_sample, (1, 0, 2))
         # Extract upper triangular elements for each sample
         triu_indices = np.triu_indices(n, 1)
-        return reciprocal[triu_indices[0], triu_indices[1], :]
+        return self._handle_indices_to_ignore(reciprocal[triu_indices[0], triu_indices[1], :])
 
     def _get_total_feature_count(self):
         # n choose 2
@@ -860,7 +870,7 @@ class Reciprocity(Metric):
             all_changes[min_idx, max_idx] = 1
         elif current_network[j, i] and current_network[i, j]:
             all_changes[min_idx, max_idx] = -1
-        return all_changes[np.triu_indices(all_changes.shape[0], 1)]
+        return self._handle_indices_to_ignore(all_changes[np.triu_indices(all_changes.shape[0], 1)])
 
 
 class TotalReciprocity(Metric):
