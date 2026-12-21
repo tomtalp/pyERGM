@@ -1383,10 +1383,6 @@ class SumDistancesConnectedNeurons(ExWeightNumEdges):
         self.edge_weights = np.reshape(squareform(pdist(self.exogenous_attr, metric='euclidean')),
                                        (self._get_num_weight_mats(), num_nodes, num_nodes))
 
-    def calc_change_score(self, current_network: np.ndarray, indices: tuple):
-        sign = -1 if current_network[indices[0], indices[1]] else 1
-        return sign * self.edge_weights[:, indices[0], indices[1]]
-
     def _get_num_weight_mats(self):
         return 1
 

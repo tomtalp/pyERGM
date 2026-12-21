@@ -289,63 +289,6 @@ class TestNumberOfTrianglesDirected(unittest.TestCase):
         np.testing.assert_array_equal(res, expected_cycles)
 
 
-class TestReciprocity(unittest.TestCase):
-    def test_calculate(self):
-        metrics = [Reciprocity()]
-        n = 3
-        collection = MetricsCollection(metrics, is_directed=True, n_nodes=n)
-
-        matrices_to_test = [
-            {
-                "W": np.array([
-                    [0, 0, 1],
-                    [1, 0, 0],
-                    [0, 1, 0]
-                ]),
-                "expected_recip": np.array([0, 0, 0])
-            },
-            {
-                "W": np.array([
-                    [0, 0, 1],
-                    [1, 0, 0],
-                    [1, 1, 0]
-                ]),
-                "expected_recip": np.array([0, 1, 0])
-            },
-            {
-                "W": np.array([
-                    [0, 1, 1],
-                    [1, 0, 1],
-                    [1, 1, 0]
-                ]),
-                "expected_recip": np.array([1, 1, 1])
-            }
-        ]
-
-        for test_data in matrices_to_test:
-            W = test_data["W"]
-            expected_reciprocity_vector = test_data["expected_recip"]
-            g_y = collection.calculate_statistics(W)
-            self.assertTrue(np.array_equal(g_y, expected_reciprocity_vector))
-
-        n = 30
-        collection = MetricsCollection(metrics, is_directed=True, n_nodes=n)
-        W = np.random.randint(0, 2, (n, n))
-
-        total_edges = np.sum(W)
-
-        reciprocity_vector = collection.calculate_statistics(W)
-        total_reciprocity = np.sum(reciprocity_vector)
-
-        reciprocty_fraction = total_reciprocity / total_edges
-
-        # Calculate reciprocity directly: fraction of edges that are reciprocated
-        # Reciprocated edges are where both W[i,j] and W[j,i] are 1
-        reciprocated_edges = np.sum(W * W.T) / 2
-        expected_reciprocity = reciprocated_edges / total_edges
-        self.assertEqual(reciprocty_fraction, expected_reciprocity)
-
-
 class TestDegreeMetrics(unittest.TestCase):
     def test_calculate(self):
         W = np.array([
@@ -2476,6 +2419,62 @@ class TestTotalReciprocity(unittest.TestCase):
 
 class TestReciprocity(unittest.TestCase):
     """Tests for Reciprocity metric methods."""
+
+    def test_calculate(self):
+        metrics = [Reciprocity()]
+        n = 3
+        collection = MetricsCollection(metrics, is_directed=True, n_nodes=n)
+
+        matrices_to_test = [
+            {
+                "W": np.array([
+                    [0, 0, 1],
+                    [1, 0, 0],
+                    [0, 1, 0]
+                ]),
+                "expected_recip": np.array([0, 0, 0])
+            },
+            {
+                "W": np.array([
+                    [0, 0, 1],
+                    [1, 0, 0],
+                    [1, 1, 0]
+                ]),
+                "expected_recip": np.array([0, 1, 0])
+            },
+            {
+                "W": np.array([
+                    [0, 1, 1],
+                    [1, 0, 1],
+                    [1, 1, 0]
+                ]),
+                "expected_recip": np.array([1, 1, 1])
+            }
+        ]
+
+        for test_data in matrices_to_test:
+            W = test_data["W"]
+            expected_reciprocity_vector = test_data["expected_recip"]
+            g_y = collection.calculate_statistics(W)
+            self.assertTrue(np.array_equal(g_y, expected_reciprocity_vector))
+
+        n = 30
+        collection = MetricsCollection(metrics, is_directed=True, n_nodes=n)
+        W = np.random.randint(0, 2, (n, n))
+        np.fill_diagonal(W, 0)
+
+        total_edges = np.sum(W)
+
+        reciprocity_vector = collection.calculate_statistics(W)
+        total_reciprocity = np.sum(reciprocity_vector)
+
+        reciprocty_fraction = total_reciprocity / total_edges
+
+        # Calculate reciprocity directly: fraction of edges that are reciprocated
+        # Reciprocated edges are where both W[i,j] and W[j,i] are 1
+        reciprocated_edges = np.sum(W * W.T) / 2
+        expected_reciprocity = reciprocated_edges / total_edges
+        self.assertEqual(reciprocty_fraction, expected_reciprocity)
 
     def test_reciprocity_calc_change_score(self):
         """Test change score calculation for Reciprocity."""
