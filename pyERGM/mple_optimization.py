@@ -647,7 +647,7 @@ def predict_multi_class_logistic_regression(Xs, thetas):
     Predict class probabilities using multinomial logistic regression.
 
     Applies the softmax function to compute probability distributions over
-    multiple classes. Used for MPLE with reciprocity (4 dyadic states).
+    multiple classes. Used for MPLE_RECIPROCITY (4 dyadic states).
 
     Parameters
     ----------
@@ -754,10 +754,10 @@ def mple_reciprocity_logistic_regression_optimization(
         optimization_method: str = 'L-BFGS-B',
 ):
     """
-    Optimize ERGM parameters using MPLE for reciprocity models.
+    Optimize ERGM parameters using MPLE over dyad states (the MPLE_RECIPROCITY scheme).
 
-    This function performs Maximum Pseudo-Likelihood Estimation for directed ERGMs
-    that contain reciprocity dependencies but are otherwise dyadic independent.
+    This function performs Maximum Pseudo-Likelihood Estimation for directed ERGMs whose metrics are all
+    dyad-independent: an edge may depend on the reverse edge of its dyad (e.g., reciprocity), but not on other dyads.
     Uses multinomial logistic regression over the 4 possible dyadic states.
 
     Parameters

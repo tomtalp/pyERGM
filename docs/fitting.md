@@ -48,9 +48,9 @@ class pyERGM.ERGM(n_nodes, metrics_collection, is_directed, **kwargs)
 ```python
 pyERGM.ERGM.fit(observed_graph, **kwargs)
 ```
-Fit an ERGM model to a given graph with one of the two fitting methods - MPLE or MCMLE.
+Fit an ERGM model to a given graph with one of the fitting methods - MPLE, MPLE_RECIPROCITY or MCMLE.
 
-With the exception of dyadic dependent models, all models are fit using the MCMLE method. Dyadic dependent models are fit using the MPLE method, which simply amounts to running a logistic regression.
+Edge-independent models are fit using the MPLE method, which simply amounts to running a logistic regression. Directed models whose metrics are all dyad independent (e.g., edges and reciprocity) are fit using MPLE_RECIPROCITY, a multinomial logistic regression over the 4 states of each dyad. All other models are fit using the MCMLE method. See [Edge and dyad independence](../custom_metrics/#edge-and-dyad-independence).
 
 
 **Parameters**:
@@ -70,7 +70,7 @@ With the exception of dyadic dependent models, all models are fit using the MCML
 * **cov_matrix_estimation_method** (*str*) - Optional. The method to estimate the covariance matrix. Supported methods - `naive`, `batch`, `multivariate_initial_sequence`. *Defaults to "batch"*.
 * **cov_matrix_num_batches** (*int*) - Optional. The number of batches to use for estimating the covariance matrix.Relevant only for `cov_matrix_estimation_method="batch"`. *Defaults to 25*.
 * **hotelling_confidence** (*float*) - Optional. The confidence level for the Hotelling's T-squared test. *Defaults to 0.99*.
-* **theta_init_method** (*str*) - Optional. The method to initialize the theta values. Can be either "uniform" or "mple". The MPLE method can be used even for dyadic dependent models, since it serves as a good starting point for the MCMLE. *Defaults to "mple"*.
+* **theta_init_method** (*str*) - Optional. The method to initialize the theta values. Can be either "uniform" or "mple". The MPLE method can be used even for edge-dependent models, since it serves as a good starting point for the MCMLE. *Defaults to "mple"*.
 * **no_mple** (*bool*) - Optional. Whether to skip the MPLE step and go directly to MCMLE. *Defaults to False*.
 * **mcmc_burn_in** (*int*) - Optional. The number of burn-in steps for the MCMC sampler. *Defaults to 1000*.
 * **mcmc_steps_per_sample** (*int*) - Optional. The number of steps to run the MCMC sampler for each sample. *Defaults to 10*.

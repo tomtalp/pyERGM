@@ -188,8 +188,8 @@ class TestERGM(unittest.TestCase):
 
         self.thetas = {str(m): 1 for m in self.metrics}
 
-    def test_distributed_dyadic_dependent_raises(self):
-        """Test that distributed mode raises error for dyadic-dependent models"""
+    def test_distributed_edge_dependent_raises(self):
+        """Test that distributed mode raises error for edge-dependent models"""
 
         with self.assertRaises(ValueError):
             ERGM(
@@ -651,6 +651,112 @@ class TestERGM(unittest.TestCase):
         self.assertTrue(np.all(
             np.abs(test_model.get_mple_reciprocity_prediction() - train_model._exact_dyadic_distributions) < 1e-10))
 
+    def test_reciprocity_with_collinear_total_reciprocity(self):
+        set_seed(8723)
+        n_nodes = 6
+        # TotalReciprocity is the sum of Reciprocity, so the collinearity fixer drops one Reciprocity statistic.
+        model = ERGM(n_nodes, [NumberOfEdgesDirected(), Reciprocity(), TotalReciprocity()], is_directed=True)
+        ignored = model.get_ignored_features()
+        self.assertEqual(len(ignored), 1)
+        self.assertTrue(ignored[0].startswith(f"{Reciprocity()}_"))
+
+        net = generate_binomial_tensor(n_nodes, 1)
+        self.assertEqual(model.calculate_statistics(net[..., 0]).shape, (model._metrics_collection.num_of_features,))
+        self.assertTrue(model.fit(net).success)
+
+    def _assert_log_likelihoods_match(self, make_tested_model, reference_model, network):
+        for reduction in (Reduction.SUM, Reduction.NONE):
+            with self.subTest(reduction=reduction):
+                # A fresh tested model per reduction: the first likelihood call caches the edge probabilities.
+                # Same thetas and regressors on both sides. Measured relative disagreement: 0 (bit-identical).
+                np.testing.assert_allclose(
+                    make_tested_model().calc_model_log_likelihood(network, reduction=reduction),
+                    reference_model.calc_model_log_likelihood(network, reduction=reduction),
+                    rtol=1e-12,
+                )
+
+    def test_log_likelihood_with_initial_thetas_matches_fitted_model(self):
+        """A model given a fitted model's thetas via initial_thetas has the fitted model's log-likelihood."""
+        set_seed(4321)
+        n_nodes = 30
+        directed_nets = [generate_erdos_renyi_matrix(n_nodes, 0.2, True) for _ in range(2)]
+        undirected_nets = [generate_erdos_renyi_matrix(n_nodes, 0.2, False) for _ in range(2)]
+        mask = np.random.rand(n_nodes, n_nodes) < 0.7
+        mask[np.diag_indices(n_nodes)] = False
+
+        cases = {
+            "edges_directed": (lambda: [NumberOfEdgesDirected()], True, None, directed_nets),
+            "edges_undirected": (lambda: [NumberOfEdgesUndirected()], False, None, undirected_nets),
+            "edges_directed_masked": (lambda: [NumberOfEdgesDirected()], True, mask, directed_nets),
+            "edges_reciprocity": (lambda: [NumberOfEdgesDirected(), TotalReciprocity()], True, None, directed_nets),
+        }
+        for case_name, (make_metrics, is_directed, case_mask, (train_net, eval_net)) in cases.items():
+            with self.subTest(case=case_name):
+                fitted_model = ERGM(n_nodes, make_metrics(), is_directed=is_directed, mask=case_mask)
+                fitted_model.fit(train_net)
+                self._assert_log_likelihoods_match(
+                    lambda: ERGM(n_nodes, make_metrics(), is_directed=is_directed, mask=case_mask,
+                                 initial_thetas=fitted_model.get_model_parameters()),
+                    fitted_model,
+                    eval_net,
+                )
+
+    def test_log_likelihood_after_forced_mple_reciprocity_fit_of_independent_model(self):
+        """
+        The log-likelihood of an edge-independent model is the same whether or not its edge probabilities are cached.
+
+        Fitting such a model with MPLE caches its edge probabilities, but forcing MPLE_RECIPROCITY on it doesn't, so
+        calc_model_log_likelihood has to calculate them. The reference model has the same thetas, and caches the edge
+        probabilities before the likelihood is calculated (by calling get_mple_prediction).
+        """
+        set_seed(4321)
+        n_nodes = 30
+        train_net, eval_net = (generate_erdos_renyi_matrix(n_nodes, 0.2, True) for _ in range(2))
+
+        def fit_forced_model():
+            forced_model = ERGM(n_nodes, [NumberOfEdgesDirected()], is_directed=True)
+            forced_model.fit(train_net, optimization_scheme=OptimizationScheme.MPLE_RECIPROCITY)
+            return forced_model
+
+        reference_model = ERGM(n_nodes, [NumberOfEdgesDirected()], is_directed=True,
+                               initial_thetas=fit_forced_model().get_model_parameters())
+        reference_model.get_mple_prediction()
+        self._assert_log_likelihoods_match(fit_forced_model, reference_model, eval_net)
+
+    def test_refit_discards_stored_predictions(self):
+        """A model refit on another network predicts like a model that was fit only on that network."""
+        set_seed(4321)
+        n_nodes = 10
+        first_net, second_net = (generate_erdos_renyi_matrix(n_nodes, p, True) for p in (0.2, 0.7))
+        # Each model is refit with a scheme that doesn't store the predictions its first fit stored.
+        cases = [
+            ([NumberOfEdgesDirected()], OptimizationScheme.MPLE_RECIPROCITY, ERGM.get_mple_prediction),
+            ([NumberOfEdgesDirected(), TotalReciprocity()], OptimizationScheme.MPLE,
+             ERGM.get_mple_reciprocity_prediction),
+        ]
+        for metrics, refit_scheme, predict in cases:
+            with self.subTest(refit_scheme=refit_scheme):
+                refit_model, reference_model = (ERGM(n_nodes, metrics, is_directed=True) for _ in range(2))
+                refit_model.fit(first_net)
+                refit_model.fit(second_net, optimization_scheme=refit_scheme)
+                reference_model.fit(second_net, optimization_scheme=refit_scheme)
+
+                np.testing.assert_array_equal(predict(refit_model), predict(reference_model))
+                self.assertEqual(refit_model.calc_model_log_likelihood(second_net),
+                                 reference_model.calc_model_log_likelihood(second_net))
+
+    def test_predictions_after_forced_mcmle_fit_match_fitted_thetas(self):
+        """The predictions of an edge-independent model fit with MCMLE are those of its final thetas."""
+        set_seed(4321)
+        n_nodes = 10
+        network = generate_erdos_renyi_matrix(n_nodes, 0.3, True)
+        fitted_model = ERGM(n_nodes, [NumberOfEdgesDirected()], is_directed=True)
+        fitted_model.fit(network, optimization_scheme=OptimizationScheme.MCMLE,
+                         theta_init_method=ThetaInitMethod.USE_EXISTING, opt_steps=5)
+        reference_model = ERGM(n_nodes, [NumberOfEdgesDirected()], is_directed=True,
+                               initial_thetas=fitted_model.get_model_parameters())
+        np.testing.assert_array_equal(fitted_model.get_mple_prediction(), reference_model.get_mple_prediction())
+
     def test_mcmle_multiple_observed_networks(self):
         set_seed(7653467)
         metrics = [NumberOfEdgesDirected(), InDegree(), TotalReciprocity()]
@@ -740,9 +846,7 @@ class TestERGM(unittest.TestCase):
     def test_e_2_e_training_with_mask_undirected(self):
         set_seed(389476)
         n = 20
-        data = generate_binomial_tensor(net_size=n, num_samples=3, p=0.1)
-        # symmetrize
-        data = np.round((data + data.transpose(1, 0, 2)) / 2)
+        data = generate_binomial_tensor(net_size=n, num_samples=3, p=0.1, is_directed=False)
         types = np.random.choice([1, 2, 3], size=n)
         positions = np.random.rand(n * 3).reshape(n, 3)
         metrics_to_mask = [
@@ -828,8 +932,7 @@ class TestERGM(unittest.TestCase):
         """
         set_seed(123456)
         n = 20
-        data = generate_binomial_tensor(net_size=n, num_samples=3, p=0.3)
-        data = np.round((data + data.transpose(1, 0, 2)) / 2)
+        data = generate_binomial_tensor(net_size=n, num_samples=3, p=0.3, is_directed=False)
         types = np.random.choice(['A', 'B', 'C'], size=n)
         positions = np.random.rand(n, 2)
 
@@ -1058,8 +1161,8 @@ class TestMPLENoneHandling(unittest.TestCase):
         self.observed_network = np.random.randint(0, 2, (self.n_nodes, self.n_nodes))
         np.fill_diagonal(self.observed_network, 0)  # No self-loops
 
-    def test_dyadic_independent_multiple_metrics_with_none(self):
-        """Test dyadic-independent model with multiple metrics and observed_networks=None"""
+    def test_edge_independent_multiple_metrics_with_none(self):
+        """Test edge-independent model with multiple metrics and observed_networks=None"""
         model = ERGM(
             self.n_nodes,
             [NumberOfEdgesDirected(), InDegree(), OutDegree()],
@@ -1075,9 +1178,9 @@ class TestMPLENoneHandling(unittest.TestCase):
         self.assertTrue(np.all(probs >= 0))
         self.assertTrue(np.all(probs <= 1))
 
-    def test_dyadic_dependent_with_none_raises(self):
-        """Test that dyadic-dependent models raise error with observed_networks=None"""
-        # Create model with dyadic-dependent metric
+    def test_edge_dependent_with_none_raises(self):
+        """Test that edge-dependent models raise error with observed_networks=None"""
+        # Create model with edge-dependent metric
         model = ERGM(
             self.n_nodes,
             [NumberOfEdgesDirected(), Reciprocity()],
@@ -1093,12 +1196,12 @@ class TestMPLENoneHandling(unittest.TestCase):
 
         # Check error message content
         error_msg = str(context.exception)
-        self.assertIn("dyadic-dependent", error_msg)
+        self.assertIn("edge-dependent", error_msg)
         self.assertIn("reciprocity", error_msg.lower())
 
     def test_3d_array_handling_with_none_check(self):
         """Test that 3D array dimension extraction works correctly"""
-        # Create model with dyadic-independent metric
+        # Create model with edge-independent metric
         model = ERGM(
             self.n_nodes,
             [NumberOfEdgesDirected()],
@@ -1118,11 +1221,81 @@ class TestMPLENoneHandling(unittest.TestCase):
         self.assertEqual(probs.shape, (self.n_nodes, self.n_nodes))
 
 
+class CustomMetric(Metric):
+    """A metric that sets only the independence flags it is given. Its statistic is a placeholder."""
+
+    def __init__(self, is_directed=True, **independence_flags):
+        super().__init__()
+        self._is_directed = is_directed
+        for flag, value in independence_flags.items():
+            setattr(self, flag, value)
+
+    def calculate_for_sample(self, networks_sample):
+        return np.zeros(networks_sample.shape[-1])
+
+
+class RenamedTotalReciprocity(TotalReciprocity):
+    def __str__(self):
+        return "mutual"
+
+
+class TestOptimizationSchemeSelection(unittest.TestCase):
+    n_nodes = 4
+
+    def _scheme(self, metrics, is_directed=True):
+        collection = MetricsCollection(metrics, is_directed=is_directed, n_nodes=self.n_nodes, fix_collinearity=False)
+        return collection.choose_optimization_scheme()
+
+    def test_built_in_metrics(self):
+        node_types, node_attr = ["A", "B", "A", "B"], [1, 2, 3, 4]
+        cases = [
+            ([NumberOfEdgesDirected(), InDegree(), OutDegree(), NumberOfEdgesTypesDirected(node_types),
+              NodeAttrSum(node_attr, is_directed=True), NodeAttrSumOut(node_attr), NodeAttrSumIn(node_attr),
+              SumDistancesConnectedNeurons(node_attr, is_directed=True)], True, OptimizationScheme.MPLE),
+            ([NumberOfEdgesUndirected(), UndirectedDegree(), NumberOfEdgesTypesUndirected(node_types),
+              NodeAttrSum(node_attr, is_directed=False),
+              SumDistancesConnectedNeurons(node_attr, is_directed=False)], False, OptimizationScheme.MPLE),
+            ([NumberOfEdgesDirected(), Reciprocity()], True, OptimizationScheme.MPLE_RECIPROCITY),
+            ([NumberOfEdgesDirected(), TotalReciprocity()], True, OptimizationScheme.MPLE_RECIPROCITY),
+            ([NumberOfEdgesDirected(), TotalReciprocity(), NumberOfTrianglesDirected()], True,
+             OptimizationScheme.MCMLE),
+            ([NumberOfEdgesUndirected(), NumberOfTrianglesUndirected()], False, OptimizationScheme.MCMLE),
+        ]
+        for metrics, is_directed, expected in cases:
+            with self.subTest(metrics=[str(m) for m in metrics]):
+                self.assertEqual(self._scheme(metrics, is_directed), expected)
+
+    def test_scheme_does_not_depend_on_metric_str(self):
+        self.assertEqual(self._scheme([NumberOfEdgesDirected(), RenamedTotalReciprocity()]),
+                         OptimizationScheme.MPLE_RECIPROCITY)
+
+    def test_custom_metric_independence_flags(self):
+        cases = [
+            # MCMLE is valid for any metric, so it is the scheme of a metric that doesn't set the flags.
+            ({}, OptimizationScheme.MCMLE),
+            ({"_is_edge_independent": True}, OptimizationScheme.MPLE),
+            ({"_is_edge_independent": False}, OptimizationScheme.MCMLE),
+            ({"_is_dyadic_independent": True}, OptimizationScheme.MPLE_RECIPROCITY),
+            ({"_is_dyadic_independent": False}, OptimizationScheme.MCMLE),
+        ]
+        for flags, expected in cases:
+            with self.subTest(flags=flags):
+                self.assertEqual(self._scheme([NumberOfEdgesDirected(), CustomMetric(**flags)]), expected)
+
+    def test_undirected_dyad_independent_edge_dependent_raises(self):
+        with self.assertRaisesRegex(ValueError, "CustomMetric.*undirected"):
+            self._scheme([CustomMetric(is_directed=False, _is_dyadic_independent=True)], is_directed=False)
+
+    def test_edge_independent_dyad_dependent_raises(self):
+        with self.assertRaisesRegex(ValueError, "CustomMetric.*edge-independent but dyad-dependent"):
+            self._scheme([CustomMetric(_is_edge_independent=True, _is_dyadic_independent=False)])
+
+
 class TestSamplingMethodAutoDetection(unittest.TestCase):
     """Tests for automatic sampling method detection in generate_networks_for_sample"""
 
     def test_auto_detect_exact_for_mple_model(self):
-        """MPLE models (dyadic-independent) should call _generate_exact_sample"""
+        """MPLE models (edge-independent) should call _generate_exact_sample"""
         n_nodes = 10
         model = ERGM(n_nodes, [NumberOfEdgesDirected(), InDegree()], is_directed=True)
 
@@ -1584,13 +1757,13 @@ class TestERGMEntropy(unittest.TestCase):
         """
         Test that MCMLE models correctly raise NotImplementedError for entropy calculation.
 
-        MCMLE models have dyadic-dependent terms (e.g., NumberOfTriangles)
+        MCMLE models have dyad-dependent terms (e.g., NumberOfTriangles)
         that make exact entropy calculation intractable without sampling.
         """
         set_seed(46)
         n_nodes = 5
 
-        # Create model with dyadic-dependent metric (triangles)
+        # Create model with dyad-dependent metric (triangles)
         metrics = [NumberOfEdgesDirected(), NumberOfTrianglesDirected()]
         model = ERGM(n_nodes=n_nodes, metrics_collection=metrics, is_directed=True)
 
@@ -1598,5 +1771,5 @@ class TestERGMEntropy(unittest.TestCase):
         with self.assertRaises(NotImplementedError) as context:
             model.calc_model_entropy()
 
-        self.assertIn("reciprocal", str(context.exception).lower(),
-                     msg="Error message should mention reciprocity limitation")
+        self.assertIn("dyad-independent", str(context.exception),
+                      msg="Error message should mention the dyad-independence limitation")
