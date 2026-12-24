@@ -244,6 +244,31 @@ class Metric(ABC):
                     edge_idx_in_full_xs += 1
                     edge_idx_in_masked_xs += 1
 
+    def _write_mple_regressors(
+            self,
+            all_xs: np.ndarray,
+            Xs_out: np.ndarray,
+            feature_col_indices: npt.NDArray[np.int64],
+            edge_indices_mask: npt.NDArray[bool],
+    ) -> None:
+        """
+        Write the rows of the masked edges and the columns of the non-ignored features into this metric's columns.
+
+        Parameters
+        ----------
+        all_xs : np.ndarray
+            The regressors of all edges and all features (including ignored ones), of shape (num_edges, num_features).
+        Xs_out, feature_col_indices, edge_indices_mask
+            See `calculate_mple_regressors`. `feature_col_indices` must be consecutive.
+        """
+        if np.any(np.diff(feature_col_indices) != 1):
+            raise ValueError(f"The columns of a metric's features must be consecutive, got {feature_col_indices}")
+        if feature_col_indices.size == 0:
+            return
+        # Assigning to a slice of columns is much faster than to an array of column indices.
+        feature_cols = slice(feature_col_indices[0], feature_col_indices[-1] + 1)
+        Xs_out[:, feature_cols] = self._handle_indices_to_ignore(all_xs[np.where(edge_indices_mask)[0]], axis=1)
+
     def _get_metric_names(self):
         """
         Get the names of the features that this metric produces. Defaults to the name of the metric if the metric
@@ -690,11 +715,7 @@ class InDegree(BaseDegreeVector):
     ) -> None:
         num_neurons = num_edges_to_num_nodes(edge_indices_mask.size, is_directed=True)
         in_deg_xs = np.tile(np.eye(num_neurons), (num_neurons, 1))[~np.eye(num_neurons, dtype=bool).flatten()]
-        in_deg_xs = self._handle_indices_to_ignore(in_deg_xs[np.where(edge_indices_mask)[0]], axis=1)
-        # Looping rather than setting with the full mask directly is negligible for small arrays but much faster for
-        # large arrays due too under-the-hood copies of large arrays.
-        for masked_idx, row in enumerate(in_deg_xs):
-            Xs_out[masked_idx, feature_col_indices] = row
+        self._write_mple_regressors(in_deg_xs, Xs_out, feature_col_indices, edge_indices_mask)
 
 
 class OutDegree(BaseDegreeVector):
@@ -746,10 +767,7 @@ class OutDegree(BaseDegreeVector):
     ) -> None:
         num_neurons = num_edges_to_num_nodes(edge_indices_mask.size, is_directed=True)
         out_deg_xs = np.repeat(np.eye(num_neurons), num_neurons - 1, axis=0)
-        out_deg_xs = self._handle_indices_to_ignore(out_deg_xs[np.where(edge_indices_mask)[0]], axis=1)
-        # See comment in InDegree.calculate_mple_regressors on loop performance.
-        for masked_idx, row in enumerate(out_deg_xs):
-            Xs_out[masked_idx, feature_col_indices] = row
+        self._write_mple_regressors(out_deg_xs, Xs_out, feature_col_indices, edge_indices_mask)
 
 
 class UndirectedDegree(BaseDegreeVector):
@@ -806,10 +824,7 @@ class UndirectedDegree(BaseDegreeVector):
         i_indices, j_indices = np.triu_indices(num_nodes, k=1)
         deg_xs[row_selector, i_indices] = 1
         deg_xs[row_selector, j_indices] = 1
-        deg_xs = self._handle_indices_to_ignore(deg_xs[np.where(edge_indices_mask)[0]], axis=1)
-        # See comment in InDegree.calculate_mple_regressors on loop performance.
-        for masked_idx, row in enumerate(deg_xs):
-            Xs_out[masked_idx, feature_col_indices] = row
+        self._write_mple_regressors(deg_xs, Xs_out, feature_col_indices, edge_indices_mask)
 
 
 class Reciprocity(Metric):
@@ -1030,12 +1045,7 @@ class ExWeightNumEdges(Metric):
             up_triangle_indices = np.triu_indices(num_nodes, k=1)
             ex_weight_num_edges_xs = self.edge_weights[:, up_triangle_indices[0],
                                      up_triangle_indices[1]].transpose()
-        ex_weight_num_edges_xs = self._handle_indices_to_ignore(
-            ex_weight_num_edges_xs[np.where(edge_indices_mask)[0]], axis=1
-        )
-        # See comment in InDegree.calculate_mple_regressors on loop performance.
-        for masked_idx, row in enumerate(ex_weight_num_edges_xs):
-            Xs_out[masked_idx, feature_col_indices] = row
+        self._write_mple_regressors(ex_weight_num_edges_xs, Xs_out, feature_col_indices, edge_indices_mask)
 
 
 class NumberOfEdgesTypes(Metric):

@@ -534,6 +534,12 @@ class TestDegreeMetrics(unittest.TestCase):
         undirected_degree.calculate_mple_regressors(Xs, np.arange(n, dtype=int), mask, None)
         self.assertTrue(np.allclose(Xs, self.get_expected_Xs_undirected_degs(n)))
 
+    def test_mple_regressors_non_consecutive_columns_raise(self):
+        n = 4
+        mask = np.ones(n ** 2 - n, dtype=bool)
+        with self.assertRaisesRegex(ValueError, "consecutive"):
+            InDegree().calculate_mple_regressors(np.zeros((mask.size, n + 1)), np.array([0, 1, 2, 4]), mask, None)
+
     def test_in_degree_mple_regressors_masked_ignored_indices(self):
         n = 50
         ignored_indices = [0, 5, 11, 23]
