@@ -27,14 +27,22 @@ class Metric(ABC):
         self._name = name  # optional user-provided label for disambiguation
         self._is_directed = None
         # Edge independence: the change statistic of an edge i->j doesn't depend on any other edge.
-        self._is_edge_independent = True
-        # Dyad independence: the change statistics of the dyad {i, j} depend only on the dyad's own state (i->j and
-        # j->i). Implied by edge independence. None means unset; MetricsCollection then takes it from
-        # `_is_edge_independent`, so an edge-dependent metric is treated as dyad-dependent unless it says otherwise.
+        self._is_edge_independent = False
+        # None means unset. Read through the `is_dyadic_independent` property.
         self._is_dyadic_independent = None
         self._n_nodes = None
         self._indices_to_ignore = None
         self.does_support_mask = False
+
+    @property
+    def is_dyadic_independent(self) -> bool:
+        """
+        Whether the change statistics of the dyad {i, j} depend only on the dyad's own state (i->j and j->i).
+        Implied by edge independence, so it equals `_is_edge_independent` unless `_is_dyadic_independent` is set.
+        """
+        if self._is_dyadic_independent is None:
+            return self._is_edge_independent
+        return self._is_dyadic_independent
 
     def initialize_indices_to_ignore(self):
         """
@@ -971,6 +979,7 @@ class ExWeightNumEdges(Metric):
 
     def __init__(self, exogenous_attr: Sequence[Any], name: str | None = None):
         super().__init__(name=name)
+        self._is_edge_independent = True
         self.exogenous_attr = exogenous_attr
         self.edge_weights = None
         self._calc_edge_weights()
@@ -1100,6 +1109,7 @@ class NumberOfEdgesTypes(Metric):
         self._indices_from_user = indices_from_user.copy() if indices_from_user is not None else None
         super().__init__(name=name)
 
+        self._is_edge_independent = True
         self.does_support_mask = True
 
         self._effective_feature_count = self.get_effective_feature_count()
@@ -1513,17 +1523,22 @@ class MetricsCollection:
         if len(set(metric_names)) < len(metric_names):
             raise ValueError(f"Got at least 2 metrics with the same name - {metric_names}")
 
+        self.is_directed = is_directed
         for x in self.metrics:
-            # The metrics are copies, so resolving an unset dyad flag here doesn't touch the user's objects.
-            if x._is_dyadic_independent is None:
-                x._is_dyadic_independent = x._is_edge_independent
-            elif x._is_edge_independent and not x._is_dyadic_independent:
+            if (x._is_directed is not None) and (x._is_directed != self.is_directed):
+                model_is_directed_str = "a directed" if self.is_directed else "an undirected"
+                metric_is_directed_str = "a directed" if x._is_directed else "an undirected"
+                raise ValueError(f"Trying to initialize {model_is_directed_str} model with {metric_is_directed_str} "
+                                 f"metric `{str(x)}`!")
+            if x._is_edge_independent and not x.is_dyadic_independent:
                 raise ValueError(f"Metric `{str(x)}` is marked edge-independent but dyad-dependent, which is "
                                  f"contradictory: edge independence implies dyad independence.")
+            if not self.is_directed and x.is_dyadic_independent and not x._is_edge_independent:
+                raise ValueError(f"Metric `{str(x)}` is marked edge-dependent but dyad-independent in an undirected "
+                                 f"model, which is contradictory: an undirected dyad is a single edge.")
         self._has_edge_dependent_metrics = any([not x._is_edge_independent for x in self.metrics])
-        self._has_dyadic_dependent_metrics = any([not x._is_dyadic_independent for x in self.metrics])
+        self._has_dyadic_dependent_metrics = any([not x.is_dyadic_independent for x in self.metrics])
 
-        self.is_directed = is_directed
         self.mask = None
         if mask is not None:
             if mask.ndim != 1:
@@ -1538,11 +1553,6 @@ class MetricsCollection:
             )
 
         for x in self.metrics:
-            if (x._is_directed is not None) and (x._is_directed != self.is_directed):
-                model_is_directed_str = "a directed" if self.is_directed else "an undirected"
-                metric_is_directed_str = "a directed" if x._is_directed else "an undirected"
-                raise ValueError(f"Trying to initialize {model_is_directed_str} model with {metric_is_directed_str} "
-                                 f"metric `{str(x)}`!")
             if self.mask is not None and not x.does_support_mask:
                 raise ValueError(f"Trying to initialize a masked model with metric `{str(x)}` which does not support "
                                  f"masks!")
@@ -1993,14 +2003,13 @@ class MetricsCollection:
         Notes
         -----
         - MPLE: Maximum Pseudo-Likelihood Estimation, if all metrics are edge-independent
-        - MPLE_RECIPROCITY: multi-class MPLE over dyad states, if the model is directed and all metrics are
-          dyad-independent (edges depend only on the reverse edge of the same dyad, as with reciprocity)
+        - MPLE_RECIPROCITY: multi-class MPLE over dyad states, if all metrics are dyad-independent (edges depend
+          only on the reverse edge of the same dyad, as with reciprocity). Possible only in directed models.
         - MCMLE: Monte Carlo Maximum Likelihood Estimation, otherwise
         """
         if not self._has_edge_dependent_metrics:
             return OptimizationScheme.MPLE
-        # In an undirected graph a dyad is a single edge, so an edge-dependent model is also dyad-dependent.
-        if self.is_directed and not self._has_dyadic_dependent_metrics:
+        if not self._has_dyadic_dependent_metrics:
             return OptimizationScheme.MPLE_RECIPROCITY
         return OptimizationScheme.MCMLE
 

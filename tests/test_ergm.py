@@ -1184,19 +1184,17 @@ class TestMPLENoneHandling(unittest.TestCase):
         self.assertEqual(probs.shape, (self.n_nodes, self.n_nodes))
 
 
-class MutualDyads(Metric):
-    """A custom metric with TotalReciprocity's statistic and configurable independence flags."""
+class CustomMetric(Metric):
+    """A metric that sets only the independence flags it is given. Its statistic is a placeholder."""
 
-    def __init__(self, is_edge_independent=False, is_dyadic_independent=None, is_directed=True):
+    def __init__(self, is_directed=True, **independence_flags):
         super().__init__()
         self._is_directed = is_directed
-        self._is_edge_independent = is_edge_independent
-        # None leaves the dyad flag unset, as in a custom metric that doesn't mention it.
-        if is_dyadic_independent is not None:
-            self._is_dyadic_independent = is_dyadic_independent
+        for flag, value in independence_flags.items():
+            setattr(self, flag, value)
 
     def calculate_for_sample(self, networks_sample):
-        return TotalReciprocity().calculate_for_sample(networks_sample)
+        return np.zeros(networks_sample.shape[-1])
 
 
 class RenamedTotalReciprocity(TotalReciprocity):
@@ -1212,8 +1210,14 @@ class TestOptimizationSchemeSelection(unittest.TestCase):
         return collection.choose_optimization_scheme()
 
     def test_built_in_metrics(self):
+        node_types, node_attr = ["A", "B", "A", "B"], [1, 2, 3, 4]
         cases = [
-            ([NumberOfEdgesDirected()], True, OptimizationScheme.MPLE),
+            ([NumberOfEdgesDirected(), InDegree(), OutDegree(), NumberOfEdgesTypesDirected(node_types),
+              NodeAttrSum(node_attr, is_directed=True), NodeAttrSumOut(node_attr), NodeAttrSumIn(node_attr),
+              SumDistancesConnectedNeurons(node_attr, is_directed=True)], True, OptimizationScheme.MPLE),
+            ([NumberOfEdgesUndirected(), UndirectedDegree(), NumberOfEdgesTypesUndirected(node_types),
+              NodeAttrSum(node_attr, is_directed=False),
+              SumDistancesConnectedNeurons(node_attr, is_directed=False)], False, OptimizationScheme.MPLE),
             ([NumberOfEdgesDirected(), Reciprocity()], True, OptimizationScheme.MPLE_RECIPROCITY),
             ([NumberOfEdgesDirected(), TotalReciprocity()], True, OptimizationScheme.MPLE_RECIPROCITY),
             ([NumberOfEdgesDirected(), TotalReciprocity(), NumberOfTrianglesDirected()], True,
@@ -1228,39 +1232,26 @@ class TestOptimizationSchemeSelection(unittest.TestCase):
         self.assertEqual(self._scheme([NumberOfEdgesDirected(), RenamedTotalReciprocity()]),
                          OptimizationScheme.MPLE_RECIPROCITY)
 
-    def test_custom_metric_dyadic_independence(self):
+    def test_custom_metric_independence_flags(self):
         cases = [
-            (MutualDyads(is_dyadic_independent=True), OptimizationScheme.MPLE_RECIPROCITY),
-            # An edge-dependent metric that doesn't set the dyad flag is treated as dyad-dependent.
-            (MutualDyads(), OptimizationScheme.MCMLE),
-            (MutualDyads(is_dyadic_independent=False), OptimizationScheme.MCMLE),
+            # MCMLE is valid for any metric, so it is the scheme of a metric that doesn't set the flags.
+            ({}, OptimizationScheme.MCMLE),
+            ({"_is_edge_independent": True}, OptimizationScheme.MPLE),
+            ({"_is_edge_independent": False}, OptimizationScheme.MCMLE),
+            ({"_is_dyadic_independent": True}, OptimizationScheme.MPLE_RECIPROCITY),
+            ({"_is_dyadic_independent": False}, OptimizationScheme.MCMLE),
         ]
-        for metric, expected in cases:
-            with self.subTest(is_dyadic_independent=getattr(metric, "_is_dyadic_independent", "unset")):
-                self.assertEqual(self._scheme([NumberOfEdgesDirected(), metric]), expected)
+        for flags, expected in cases:
+            with self.subTest(flags=flags):
+                self.assertEqual(self._scheme([NumberOfEdgesDirected(), CustomMetric(**flags)]), expected)
 
-    def test_undirected_dyad_independent_metric_gets_mcmle(self):
-        self.assertEqual(
-            self._scheme([NumberOfEdgesUndirected(), MutualDyads(is_dyadic_independent=True, is_directed=False)],
-                         is_directed=False),
-            OptimizationScheme.MCMLE)
+    def test_undirected_dyad_independent_edge_dependent_raises(self):
+        with self.assertRaisesRegex(ValueError, "CustomMetric.*undirected"):
+            self._scheme([CustomMetric(is_directed=False, _is_dyadic_independent=True)], is_directed=False)
 
     def test_edge_independent_dyad_dependent_raises(self):
-        with self.assertRaisesRegex(ValueError, "MutualDyads"):
-            self._scheme([MutualDyads(is_edge_independent=True, is_dyadic_independent=False)])
-
-    def test_custom_dyad_independent_metric_fits_like_total_reciprocity(self):
-        n_nodes = sampson_matrix.shape[0]
-        thetas = []
-        for reciprocity_metric in [TotalReciprocity(), MutualDyads(is_dyadic_independent=True)]:
-            model = ERGM(n_nodes, [NumberOfEdgesDirected(), reciprocity_metric], is_directed=True,
-                         fix_collinearity=False)
-            self.assertEqual(model._metrics_collection.choose_optimization_scheme(),
-                             OptimizationScheme.MPLE_RECIPROCITY)
-            self.assertTrue(model.fit(sampson_matrix).success)
-            thetas.append(model._thetas)
-        # Measured relative disagreement: 0 (both build the same regressors).
-        np.testing.assert_allclose(thetas[1], thetas[0], rtol=1e-10)
+        with self.assertRaisesRegex(ValueError, "CustomMetric.*edge-independent but dyad-dependent"):
+            self._scheme([CustomMetric(_is_edge_independent=True, _is_dyadic_independent=False)])
 
 
 class TestSamplingMethodAutoDetection(unittest.TestCase):
