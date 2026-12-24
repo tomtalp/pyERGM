@@ -996,9 +996,17 @@ class ExWeightNumEdges(Metric):
     def _get_total_feature_count(self):
         return self._get_num_weight_mats()
 
+    def _format_statistics(self, statistics: np.ndarray):
+        """
+        Drop the ignored statistics (rows). A metric with a single weight matrix has no statistics axis.
+        """
+        if self._get_total_feature_count() == 1:
+            return statistics[0]
+        return self._handle_indices_to_ignore(statistics)
+
     def calc_change_score(self, current_network: np.ndarray, indices: tuple):
         sign = -1 if current_network[indices[0], indices[1]] else 1
-        return sign * self._handle_indices_to_ignore(self.edge_weights[:, indices[0], indices[1]])
+        return sign * self._format_statistics(self.edge_weights[:, indices[0], indices[1]])
 
     def calculate(self, input: np.ndarray, mask: npt.NDArray[bool] | None = None):
         return self.calculate_for_sample(expand_net_dims(input), mask=mask)[..., -1]
@@ -1010,7 +1018,7 @@ class ExWeightNumEdges(Metric):
         res = self._numba_calculate_for_sample(np.ascontiguousarray(networks_sample), self.edge_weights, mask)
         if not self._is_directed:
             res = res / 2
-        return self._handle_indices_to_ignore(res)
+        return self._format_statistics(res)
 
     @staticmethod
     @njit

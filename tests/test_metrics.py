@@ -1340,15 +1340,15 @@ class TestNodeAttrSums(unittest.TestCase):
         node_attr = np.array([1, 2, 3, 4])
         metric_both = NodeAttrSum(node_attr, is_directed=True)
         expected_statistic = 3 + 4 + 6 + 4 + 6 + 7
-        self.assertEqual(expected_statistic, metric_both.calculate(W)[0])
+        self.assertEqual(expected_statistic, metric_both.calculate(W))
 
         metric_out = NodeAttrSumOut(node_attr)
         expected_statistic = 1 + 1 + 2 + 3 + 4 + 4
-        self.assertEqual(expected_statistic, metric_out.calculate(W)[0])
+        self.assertEqual(expected_statistic, metric_out.calculate(W))
 
         metric_in = NodeAttrSumIn(node_attr)
         expected_statistic = 1 + 2 + 2 + 3 + 3 + 4
-        self.assertEqual(expected_statistic, metric_in.calculate(W)[0])
+        self.assertEqual(expected_statistic, metric_in.calculate(W))
 
     def test_calculate_for_sample(self):
         n = 3
@@ -1751,6 +1751,24 @@ class TestIgnoredIndices(unittest.TestCase):
             return collection.bootstrap_observed_features(net, num_subsamples=10).T
 
         self._compare(self.degree_cases, calculate)
+
+
+class TestSingleStatisticShapes(unittest.TestCase):
+    def test_scalar_per_network(self):
+        n, num_networks = 4, 3
+        attr = np.arange(1, n + 1)
+        metrics = [
+            NumberOfEdgesDirected(), NumberOfEdgesUndirected(), TotalReciprocity(), NumberOfTrianglesDirected(),
+            NumberOfTrianglesUndirected(), NodeAttrSum(attr, is_directed=True), NodeAttrSum(attr, is_directed=False),
+            NodeAttrSumOut(attr), NodeAttrSumIn(attr), SumDistancesConnectedNeurons(attr, is_directed=True),
+            SumDistancesConnectedNeurons(attr, is_directed=False),
+        ]
+        for metric in metrics:
+            with self.subTest(metric=str(metric), is_directed=metric._is_directed):
+                sample = generate_binomial_tensor(n, num_networks, is_directed=metric._is_directed)
+                self.assertEqual(metric.calculate_for_sample(sample).shape, (num_networks,))
+                self.assertEqual(np.ndim(metric.calculate(sample[..., 0])), 0)
+                self.assertEqual(np.ndim(metric.calc_change_score(sample[..., 0], (0, 1))), 0)
 
 
 class TestMetricsCollection(unittest.TestCase):
