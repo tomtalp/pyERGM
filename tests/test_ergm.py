@@ -723,6 +723,40 @@ class TestERGM(unittest.TestCase):
         reference_model.get_mple_prediction()
         self._assert_log_likelihoods_match(fit_forced_model, reference_model, eval_net)
 
+    def test_refit_discards_stored_predictions(self):
+        """A model refit on another network predicts like a model that was fit only on that network."""
+        set_seed(4321)
+        n_nodes = 10
+        first_net, second_net = (generate_erdos_renyi_matrix(n_nodes, p, True) for p in (0.2, 0.7))
+        # Each model is refit with a scheme that doesn't store the predictions its first fit stored.
+        cases = [
+            ([NumberOfEdgesDirected()], OptimizationScheme.MPLE_RECIPROCITY, ERGM.get_mple_prediction),
+            ([NumberOfEdgesDirected(), TotalReciprocity()], OptimizationScheme.MPLE,
+             ERGM.get_mple_reciprocity_prediction),
+        ]
+        for metrics, refit_scheme, predict in cases:
+            with self.subTest(refit_scheme=refit_scheme):
+                refit_model, reference_model = (ERGM(n_nodes, metrics, is_directed=True) for _ in range(2))
+                refit_model.fit(first_net)
+                refit_model.fit(second_net, optimization_scheme=refit_scheme)
+                reference_model.fit(second_net, optimization_scheme=refit_scheme)
+
+                np.testing.assert_array_equal(predict(refit_model), predict(reference_model))
+                self.assertEqual(refit_model.calc_model_log_likelihood(second_net),
+                                 reference_model.calc_model_log_likelihood(second_net))
+
+    def test_predictions_after_forced_mcmle_fit_match_fitted_thetas(self):
+        """The predictions of an edge-independent model fit with MCMLE are those of its final thetas."""
+        set_seed(4321)
+        n_nodes = 10
+        network = generate_erdos_renyi_matrix(n_nodes, 0.3, True)
+        fitted_model = ERGM(n_nodes, [NumberOfEdgesDirected()], is_directed=True)
+        fitted_model.fit(network, optimization_scheme=OptimizationScheme.MCMLE,
+                         theta_init_method=ThetaInitMethod.USE_EXISTING, opt_steps=5)
+        reference_model = ERGM(n_nodes, [NumberOfEdgesDirected()], is_directed=True,
+                               initial_thetas=fitted_model.get_model_parameters())
+        np.testing.assert_array_equal(fitted_model.get_mple_prediction(), reference_model.get_mple_prediction())
+
     def test_mcmle_multiple_observed_networks(self):
         set_seed(7653467)
         metrics = [NumberOfEdgesDirected(), InDegree(), TotalReciprocity()]

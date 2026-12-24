@@ -345,6 +345,12 @@ class ERGM():
 
         return trained_thetas, success
 
+    def _discard_stored_predictions(self):
+        """Discard the stored edge probabilities and dyad state distributions, which are valid only for the thetas
+        they were calculated with."""
+        self._exact_average_mat = None
+        self._exact_dyadic_distributions = None
+
     def _rearrange_prediction_to_av_mat(self, prediction):
         return reshape_flattened_off_diagonal_elements_to_square(
             flattened_array=prediction,
@@ -853,6 +859,8 @@ class ERGM():
         """
         self._validate_networks(observed_networks)
 
+        self._discard_stored_predictions()
+
         if seed is not None:
             set_seed(seed)
 
@@ -972,6 +980,8 @@ class ERGM():
             if convergence_results.success:
                 break
 
+        # Predictions stored while choosing the seed network correspond to the initial thetas.
+        self._discard_stored_predictions()
         return convergence_results
 
     def get_mcmc_diagnostics(self, sampled_networks=None, observed_network=None):
