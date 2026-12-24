@@ -56,14 +56,7 @@ def generate_erdos_renyi_matrix(n_nodes: int, p: float, is_directed: bool) -> np
     np.ndarray
         Adjacency matrix of shape (n_nodes, n_nodes) with no self-loops.
     """
-    matrix = generate_binomial_tensor(n_nodes, 1, p)[:, :, 0].astype(np.float64)
-
-    if not is_directed:
-        # Symmetrize: use upper triangle and mirror to lower
-        matrix = np.triu(matrix, k=1)
-        matrix = matrix + matrix.T
-
-    return matrix
+    return generate_binomial_tensor(n_nodes, 1, p, is_directed=is_directed)[:, :, 0].astype(np.float64)
 
 
 def construct_adj_mat_from_int(int_code: int, num_nodes: int, is_directed: bool) -> np.ndarray:
@@ -551,12 +544,15 @@ def get_edge_density_per_type_pairs(W: np.ndarray, types: Sequence[Any]):
                                    real_frequencies.items()}
     return normalized_real_frequencies
 
-def generate_binomial_tensor(net_size, num_samples, p=0.5):
+def generate_binomial_tensor(net_size, num_samples, p=0.5, is_directed=True):
     """
-    Generate a tensor of size (net_size, net_size, num_samples) where each off-diagonal element is a binomial random
-    variable, and the main diagonal is 0 (no self-loops).
+    Generate a tensor of size (net_size, net_size, num_samples) where each off-diagonal element is a Bernoulli(p)
+    random variable, and the main diagonal is 0 (no self-loops). If not directed, the lower triangle mirrors the upper
+    one, so each undirected edge is a single Bernoulli(p) draw.
     """
     tensor = np.random.binomial(1, p, (net_size, net_size, num_samples)).astype(np.int8)
+    take_mirror = np.tril(np.ones((net_size, net_size), dtype=bool), k=-1) & (not is_directed)
+    tensor = np.where(take_mirror[..., None], tensor.transpose(1, 0, 2), tensor)
     tensor[np.arange(net_size), np.arange(net_size), :] = 0
     return tensor
 

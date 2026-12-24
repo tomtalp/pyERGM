@@ -26,10 +26,23 @@ class Metric(ABC):
         # and should not change.
         self._name = name  # optional user-provided label for disambiguation
         self._is_directed = None
-        self._is_dyadic_independent = True
+        # Edge independence: the change statistic of an edge i->j doesn't depend on any other edge.
+        self._is_edge_independent = False
+        # None means unset. Read through the `is_dyadic_independent` property.
+        self._is_dyadic_independent = None
         self._n_nodes = None
         self._indices_to_ignore = None
         self.does_support_mask = False
+
+    @property
+    def is_dyadic_independent(self) -> bool:
+        """
+        Whether the change statistics of the dyad {i, j} depend only on the dyad's own state (i->j and j->i).
+        Implied by edge independence, so it equals `_is_edge_independent` unless `_is_dyadic_independent` is set.
+        """
+        if self._is_dyadic_independent is None:
+            return self._is_edge_independent
+        return self._is_dyadic_independent
 
     def initialize_indices_to_ignore(self):
         """
@@ -239,6 +252,31 @@ class Metric(ABC):
                     edge_idx_in_full_xs += 1
                     edge_idx_in_masked_xs += 1
 
+    def _write_mple_regressors(
+            self,
+            all_xs: np.ndarray,
+            Xs_out: np.ndarray,
+            feature_col_indices: npt.NDArray[np.int64],
+            edge_indices_mask: npt.NDArray[bool],
+    ) -> None:
+        """
+        Write the rows of the masked edges and the columns of the non-ignored features into this metric's columns.
+
+        Parameters
+        ----------
+        all_xs : np.ndarray
+            The regressors of all edges and all features (including ignored ones), of shape (num_edges, num_features).
+        Xs_out, feature_col_indices, edge_indices_mask
+            See `calculate_mple_regressors`. `feature_col_indices` must be consecutive.
+        """
+        if np.any(np.diff(feature_col_indices) != 1):
+            raise ValueError(f"The columns of a metric's features must be consecutive, got {feature_col_indices}")
+        if feature_col_indices.size == 0:
+            return
+        # Assigning to a slice of columns is much faster than to an array of column indices.
+        feature_cols = slice(feature_col_indices[0], feature_col_indices[-1] + 1)
+        Xs_out[:, feature_cols] = self._handle_indices_to_ignore(all_xs[np.where(edge_indices_mask)[0]], axis=1)
+
     def _get_metric_names(self):
         """
         Get the names of the features that this metric produces. Defaults to the name of the metric if the metric
@@ -296,7 +334,7 @@ class NumberOfEdges(Metric):
 
     def __init__(self, name: str | None = None):
         super().__init__(name=name)
-        self._is_dyadic_independent = True
+        self._is_edge_independent = True
         self.does_support_mask = True
 
     @staticmethod
@@ -433,6 +471,7 @@ class NumberOfTriangles(Metric):
 
     def __init__(self, name: str | None = None):
         super().__init__(name=name)
+        self._is_edge_independent = False
         self._is_dyadic_independent = False
 
     @staticmethod
@@ -550,7 +589,7 @@ class BaseDegreeVector(Metric, ABC):
         self._indices_from_user = np.array(indices_from_user,
                                            dtype=int).copy() if indices_from_user is not None else None
         self._is_directed = is_directed
-        self._is_dyadic_independent = True
+        self._is_edge_independent = True
         self.does_support_mask = True
 
         self._summation_axis = summation_axis
@@ -684,11 +723,7 @@ class InDegree(BaseDegreeVector):
     ) -> None:
         num_neurons = num_edges_to_num_nodes(edge_indices_mask.size, is_directed=True)
         in_deg_xs = np.tile(np.eye(num_neurons), (num_neurons, 1))[~np.eye(num_neurons, dtype=bool).flatten()]
-        in_deg_xs = self._handle_indices_to_ignore(in_deg_xs, axis=1)
-        # Looping rather than setting with the full mask directly is negligible for small arrays but much faster for
-        # large arrays due too under-the-hood copies of large arrays.
-        for masked_idx, non_masked_idx in enumerate(np.where(edge_indices_mask)[0]):
-            Xs_out[masked_idx, feature_col_indices] = in_deg_xs[non_masked_idx]
+        self._write_mple_regressors(in_deg_xs, Xs_out, feature_col_indices, edge_indices_mask)
 
 
 class OutDegree(BaseDegreeVector):
@@ -740,10 +775,7 @@ class OutDegree(BaseDegreeVector):
     ) -> None:
         num_neurons = num_edges_to_num_nodes(edge_indices_mask.size, is_directed=True)
         out_deg_xs = np.repeat(np.eye(num_neurons), num_neurons - 1, axis=0)
-        out_deg_xs = self._handle_indices_to_ignore(out_deg_xs, axis=1)
-        # See comment in InDegree.calculate_mple_regressors on loop performance.
-        for masked_idx, non_masked_idx in enumerate(np.where(edge_indices_mask)[0]):
-            Xs_out[masked_idx, feature_col_indices] = out_deg_xs[non_masked_idx]
+        self._write_mple_regressors(out_deg_xs, Xs_out, feature_col_indices, edge_indices_mask)
 
 
 class UndirectedDegree(BaseDegreeVector):
@@ -800,10 +832,7 @@ class UndirectedDegree(BaseDegreeVector):
         i_indices, j_indices = np.triu_indices(num_nodes, k=1)
         deg_xs[row_selector, i_indices] = 1
         deg_xs[row_selector, j_indices] = 1
-        deg_xs = self._handle_indices_to_ignore(deg_xs, axis=1)
-        # See comment in InDegree.calculate_mple_regressors on loop performance.
-        for masked_idx, non_masked_idx in enumerate(np.where(edge_indices_mask)[0]):
-            Xs_out[masked_idx, feature_col_indices] = deg_xs[non_masked_idx]
+        self._write_mple_regressors(deg_xs, Xs_out, feature_col_indices, edge_indices_mask)
 
 
 class Reciprocity(Metric):
@@ -817,15 +846,26 @@ class Reciprocity(Metric):
     Returns
     -------
     The metric returns a vector where 1 indicates reciprocal connection and 0 otherwise.
+
+    Parameters
+    ----------
+    indices_from_user : array-like, optional
+        Indices of node pairs (in the order of `np.triu_indices(n, 1)`) whose reciprocity indicators should be
+        excluded from the feature vector to avoid multicollinearity.
+    name : str, optional
+        Optional name for this metric instance to avoid conflicts with other metrics of the same type.
     """
 
     def __str__(self):
         return "reciprocity"
 
-    def __init__(self, name: str | None = None):
+    def __init__(self, indices_from_user: Sequence[int] | None = None, name: str | None = None):
         super().__init__(name=name)
+        self._indices_from_user = np.array(indices_from_user,
+                                           dtype=int).copy() if indices_from_user is not None else None
         self._is_directed = True
-        self._is_dyadic_independent = False
+        self._is_edge_independent = False
+        self._is_dyadic_independent = True
 
     def calculate_for_sample(self, networks_sample: np.ndarray):
         n = networks_sample.shape[0]
@@ -834,7 +874,7 @@ class Reciprocity(Metric):
         reciprocal = networks_sample * np.transpose(networks_sample, (1, 0, 2))
         # Extract upper triangular elements for each sample
         triu_indices = np.triu_indices(n, 1)
-        return reciprocal[triu_indices[0], triu_indices[1], :]
+        return self._handle_indices_to_ignore(reciprocal[triu_indices[0], triu_indices[1], :])
 
     def _get_total_feature_count(self):
         # n choose 2
@@ -853,7 +893,7 @@ class Reciprocity(Metric):
             all_changes[min_idx, max_idx] = 1
         elif current_network[j, i] and current_network[i, j]:
             all_changes[min_idx, max_idx] = -1
-        return all_changes[np.triu_indices(all_changes.shape[0], 1)]
+        return self._handle_indices_to_ignore(all_changes[np.triu_indices(all_changes.shape[0], 1)])
 
 
 class TotalReciprocity(Metric):
@@ -876,7 +916,8 @@ class TotalReciprocity(Metric):
     def __init__(self, name: str | None = None):
         super().__init__(name=name)
         self._is_directed = True
-        self._is_dyadic_independent = False
+        self._is_edge_independent = False
+        self._is_dyadic_independent = True
 
     @staticmethod
     @njit
@@ -938,6 +979,7 @@ class ExWeightNumEdges(Metric):
 
     def __init__(self, exogenous_attr: Sequence[Any], name: str | None = None):
         super().__init__(name=name)
+        self._is_edge_independent = True
         self.exogenous_attr = exogenous_attr
         self.edge_weights = None
         self._calc_edge_weights()
@@ -954,9 +996,17 @@ class ExWeightNumEdges(Metric):
     def _get_total_feature_count(self):
         return self._get_num_weight_mats()
 
+    def _format_statistics(self, statistics: np.ndarray):
+        """
+        Drop the ignored statistics (rows). A metric with a single weight matrix has no statistics axis.
+        """
+        if self._get_total_feature_count() == 1:
+            return statistics[0]
+        return self._handle_indices_to_ignore(statistics)
+
     def calc_change_score(self, current_network: np.ndarray, indices: tuple):
         sign = -1 if current_network[indices[0], indices[1]] else 1
-        return sign * self._handle_indices_to_ignore(self.edge_weights)[:, indices[0], indices[1]]
+        return sign * self._format_statistics(self.edge_weights[:, indices[0], indices[1]])
 
     def calculate(self, input: np.ndarray, mask: npt.NDArray[bool] | None = None):
         return self.calculate_for_sample(expand_net_dims(input), mask=mask)[..., -1]
@@ -964,10 +1014,11 @@ class ExWeightNumEdges(Metric):
     def calculate_for_sample(self, networks_sample: np.ndarray, mask: npt.NDArray[bool] | None = None):
         if mask is not None:
             mask = reshape_flattened_off_diagonal_elements_to_square(mask, self._is_directed)
-        res = self._numba_calculate_for_sample(networks_sample, self.edge_weights, mask)
+        # numba supports reshape only on contiguous arrays.
+        res = self._numba_calculate_for_sample(np.ascontiguousarray(networks_sample), self.edge_weights, mask)
         if not self._is_directed:
             res = res / 2
-        return self._handle_indices_to_ignore(res)
+        return self._format_statistics(res)
 
     @staticmethod
     @njit
@@ -1011,9 +1062,7 @@ class ExWeightNumEdges(Metric):
             up_triangle_indices = np.triu_indices(num_nodes, k=1)
             ex_weight_num_edges_xs = self.edge_weights[:, up_triangle_indices[0],
                                      up_triangle_indices[1]].transpose()
-        # See comment in InDegree.calculate_mple_regressors on loop performance.
-        for masked_idx, non_masked_idx in enumerate(np.where(edge_indices_mask)[0]):
-            Xs_out[masked_idx, feature_col_indices] = ex_weight_num_edges_xs[non_masked_idx]
+        self._write_mple_regressors(ex_weight_num_edges_xs, Xs_out, feature_col_indices, edge_indices_mask)
 
 
 class NumberOfEdgesTypes(Metric):
@@ -1068,6 +1117,7 @@ class NumberOfEdgesTypes(Metric):
         self._indices_from_user = indices_from_user.copy() if indices_from_user is not None else None
         super().__init__(name=name)
 
+        self._is_edge_independent = True
         self.does_support_mask = True
 
         self._effective_feature_count = self.get_effective_feature_count()
@@ -1173,31 +1223,17 @@ class NumberOfEdgesTypes(Metric):
         # Get the type pair (edge type) index for every entry in the matrix, formatted as Xs (as if the matrix is
         # flattened).
         flattened_edge_type_idx_assignment = self._get_flattened_edge_type_idx_assignment()
-        # For each row in Xs (which denotes and entry in the adjacency matrix), update the right column (columns
-        # correspond to entries in the feature vector) - the column with the index of the corresponding type pair (the
-        # pair of nodes of this entry in the adjacency matrix) in the list of type pairs.
-        type_pair_indices_in_metric_cols = flattened_edge_type_idx_assignment[edge_indices_mask]
-        # Sum up ignored indices up to each type pair, to subtract the number of ignored indices up to each idx when
-        # populating the full Xs that is already indexed such that ignored indices are absent.
-        if self._indices_to_ignore is not None:
-            ignored_indices_compensation = np.cumsum(self._indices_to_ignore).astype(int)
+        edge_types = flattened_edge_type_idx_assignment[edge_indices_mask]
+        if self._indices_to_ignore is None:
+            kept_features = np.ones(self._get_total_feature_count(), dtype=bool)
         else:
-            ignored_indices_compensation = np.zeros(self._get_total_feature_count(), dtype=int)
+            kept_features = ~self._indices_to_ignore
 
-        # Compensate for ignored indices - transform the indexing from the full metric to the metric with ignored
-        # indices by subtracting the number of ignored indices up to each entry
-        type_pair_indices_in_metric_cols_ignored_idx_comp = (
-                type_pair_indices_in_metric_cols - ignored_indices_compensation[type_pair_indices_in_metric_cols]
-        )
-        # Extract a mask of Xs rows with non-ignored features changes (these rows should be updated in Xs. Others
-        # shouldn't be updated - they are ignored). These are exactly the rows for which the index of the columns to
-        # update after compensation (which stands for type pair index) is non-negative (i.e., the type pair is not]
-        # ignored).
-        non_ignored_mask = type_pair_indices_in_metric_cols_ignored_idx_comp >= 0
-        type_pair_indices_in_metric_collection_Xs_cols = feature_col_indices[
-            type_pair_indices_in_metric_cols_ignored_idx_comp[non_ignored_mask]
-        ]
-        Xs_out[non_ignored_mask, type_pair_indices_in_metric_collection_Xs_cols] = 1
+        # The column of each kept feature among this metric's columns in Xs, which has no columns for ignored features.
+        # Entries of ignored features are meaningless, so rows of edges with an ignored type are dropped before using it.
+        col_of_feature = np.cumsum(kept_features) - 1
+        rows = np.where(kept_features[edge_types])[0]
+        Xs_out[rows, feature_col_indices[col_of_feature[edge_types[rows]]]] = 1
 
 
 class NumberOfEdgesTypesUndirected(NumberOfEdgesTypes):
@@ -1361,10 +1397,6 @@ class SumDistancesConnectedNeurons(ExWeightNumEdges):
         self.edge_weights = np.reshape(squareform(pdist(self.exogenous_attr, metric='euclidean')),
                                        (self._get_num_weight_mats(), num_nodes, num_nodes))
 
-    def calc_change_score(self, current_network: np.ndarray, indices: tuple):
-        sign = -1 if current_network[indices[0], indices[1]] else 1
-        return sign * self.edge_weights[:, indices[0], indices[1]]
-
     def _get_num_weight_mats(self):
         return 1
 
@@ -1499,9 +1531,22 @@ class MetricsCollection:
         if len(set(metric_names)) < len(metric_names):
             raise ValueError(f"Got at least 2 metrics with the same name - {metric_names}")
 
-        self._has_dyadic_dependent_metrics = any([not x._is_dyadic_independent for x in self.metrics])
-
         self.is_directed = is_directed
+        for x in self.metrics:
+            if (x._is_directed is not None) and (x._is_directed != self.is_directed):
+                model_is_directed_str = "a directed" if self.is_directed else "an undirected"
+                metric_is_directed_str = "a directed" if x._is_directed else "an undirected"
+                raise ValueError(f"Trying to initialize {model_is_directed_str} model with {metric_is_directed_str} "
+                                 f"metric `{str(x)}`!")
+            if x._is_edge_independent and not x.is_dyadic_independent:
+                raise ValueError(f"Metric `{str(x)}` is marked edge-independent but dyad-dependent, which is "
+                                 f"contradictory: edge independence implies dyad independence.")
+            if not self.is_directed and x.is_dyadic_independent and not x._is_edge_independent:
+                raise ValueError(f"Metric `{str(x)}` is marked edge-dependent but dyad-independent in an undirected "
+                                 f"model, which is contradictory: an undirected dyad is a single edge.")
+        self._has_edge_dependent_metrics = any([not x._is_edge_independent for x in self.metrics])
+        self._has_dyadic_dependent_metrics = any([not x.is_dyadic_independent for x in self.metrics])
+
         self.mask = None
         if mask is not None:
             if mask.ndim != 1:
@@ -1510,27 +1555,22 @@ class MetricsCollection:
 
         if OptimizationScheme.MPLE != self.choose_optimization_scheme() and self.mask is not None:
             raise NotImplementedError(
-                "Masking is currently supported only for dyadic independent models, but got the dyadic dependent "
-                f"metrics: {[str(m) for m in self.metrics if not m._is_dyadic_independent]}. Remove them from the "
+                "Masking is currently supported only for edge-independent models, but got the edge-dependent "
+                f"metrics: {[str(m) for m in self.metrics if not m._is_edge_independent]}. Remove them from the "
                 "model in order to use a mask."
             )
 
         for x in self.metrics:
-            if (x._is_directed is not None) and (x._is_directed != self.is_directed):
-                model_is_directed_str = "a directed" if self.is_directed else "an undirected"
-                metric_is_directed_str = "a directed" if x._is_directed else "an undirected"
-                raise ValueError(f"Trying to initialize {model_is_directed_str} model with {metric_is_directed_str} "
-                                 f"metric `{str(x)}`!")
             if self.mask is not None and not x.does_support_mask:
                 raise ValueError(f"Trying to initialize a masked model with metric `{str(x)}` which does not support "
                                  f"masks!")
         self.n_nodes = n_nodes
 
-        if is_collinearity_distributed and self._has_dyadic_dependent_metrics:
+        if is_collinearity_distributed and self._has_edge_dependent_metrics:
             raise ValueError(
-                "Distributed optimization is only supported for dyadic-independent models. "
-                "This model contains dyadic-dependent metrics: "
-                f"{[str(m) for m in self.metrics if not m._is_dyadic_independent]}"
+                "Distributed optimization is only supported for edge-independent models. "
+                "This model contains edge-dependent metrics: "
+                f"{[str(m) for m in self.metrics if not m._is_edge_independent]}"
             )
 
         # Returns the number of features that are being calculated. Since a single metric might return more than one
@@ -1620,11 +1660,7 @@ class MetricsCollection:
             feature_idx += n_features
 
     def calc_statistics_for_binomial_tensor_local(self, tensor_size, p=0.5):
-        sample = generate_binomial_tensor(self.n_nodes, tensor_size, p=p)
-
-        # Symmetrize samples if not directed
-        if not self.is_directed:
-            sample = np.round((sample + sample.transpose(1, 0, 2)) / 2)
+        sample = generate_binomial_tensor(self.n_nodes, tensor_size, p=p, is_directed=self.is_directed)
 
         # Calculate the features of the sample
         return self.calculate_sample_statistics(sample)
@@ -1974,16 +2010,14 @@ class MetricsCollection:
 
         Notes
         -----
-        - MPLE: Maximum Pseudo-Likelihood Estimation, for dyadic independent metrics
-        - MPLE_RECIPROCITY: Extended MPLE for models with only reciprocity dependence
-        - MCMLE: Monte Carlo Maximum Likelihood Estimation, for complex dependencies
+        - MPLE: Maximum Pseudo-Likelihood Estimation, if all metrics are edge-independent
+        - MPLE_RECIPROCITY: multi-class MPLE over dyad states, if all metrics are dyad-independent (edges depend
+          only on the reverse edge of the same dyad, as with reciprocity). Possible only in directed models.
+        - MCMLE: Monte Carlo Maximum Likelihood Estimation, otherwise
         """
-        if not self._has_dyadic_dependent_metrics:
+        if not self._has_edge_dependent_metrics:
             return OptimizationScheme.MPLE
-        # The only edge dependence comes from reciprocal edges
-        if not any(
-                [not x._is_dyadic_independent for x in self.metrics if
-                 str(x) not in ['total_reciprocity', 'reciprocity']]):
+        if not self._has_dyadic_dependent_metrics:
             return OptimizationScheme.MPLE_RECIPROCITY
         return OptimizationScheme.MCMLE
 

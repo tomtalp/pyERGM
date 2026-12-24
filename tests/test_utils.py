@@ -111,6 +111,28 @@ class GeneralUtilsTester(unittest.TestCase):
         self.assertTrue(np.allclose(reshaped, matrix))
 
 
+class TestGenerateBinomialTensor(unittest.TestCase):
+    def test_edge_density_diagonal_and_symmetry(self):
+        set_seed(8723465)
+        n, num_samples = 30, 200
+        # Allowed deviation of the empirical density from p, in binomial standard errors (about 0.001 here). A correct
+        # generator is within 2 standard errors for about 95% of the seeds, so a stricter bar would mostly test the
+        # choice of seed.
+        num_std_errs = 2
+        for is_directed in [True, False]:
+            for p in [0.2, 0.5]:
+                with self.subTest(is_directed=is_directed, p=p):
+                    tensor = generate_binomial_tensor(n, num_samples, p=p, is_directed=is_directed)
+                    self.assertFalse(np.any(tensor[np.arange(n), np.arange(n), :]))
+                    if not is_directed:
+                        np.testing.assert_array_equal(tensor, tensor.transpose(1, 0, 2))
+                    # The independent draws: all off-diagonal entries if directed, the upper triangle otherwise.
+                    edges = np.concatenate(
+                        [flatten_square_matrix_to_edge_list(tensor[..., i], is_directed) for i in range(num_samples)])
+                    std_err = np.sqrt(p * (1 - p) / edges.size)
+                    self.assertLess(abs(edges.mean() - p), num_std_errs * std_err)
+
+
 class TestGreatestConvexMinorant(unittest.TestCase):
     DO_PLOT = False
 

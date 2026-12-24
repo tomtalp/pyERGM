@@ -61,7 +61,7 @@ class ERGM():
             Optional. Designating which entries should be taken into account for optimization and metric calculations.
             The shape can be either (n, n) or (n**2 - n, 1). The latter is the flattened version with no main diagonal
             of square mask.
-            Masking is supported only for dyadic independent models (i.e., models fitted with MPLE), and all the
+            Masking is supported only for edge-independent models (i.e., models fitted with MPLE), and all the
             metrics must support masks (e.g., `NumberOfEdgesDirected`, `InDegree`, `NumberOfEdgesTypesDirected`).
         """
         if n_nodes < 2:
@@ -345,6 +345,12 @@ class ERGM():
 
         return trained_thetas, success
 
+    def _discard_stored_predictions(self):
+        """Discard the stored edge probabilities and dyad state distributions, which are valid only for the thetas
+        they were calculated with."""
+        self._exact_average_mat = None
+        self._exact_dyadic_distributions = None
+
     def _rearrange_prediction_to_av_mat(self, prediction):
         return reshape_flattened_off_diagonal_elements_to_square(
             flattened_array=prediction,
@@ -366,14 +372,14 @@ class ERGM():
         """
         Get the MPLE-based edge probability predictions.
 
-        For dyadic independent models, returns the exact probability matrix.
+        For edge-independent models, returns the exact probability matrix.
         This is cached after first computation.
 
         Parameters
         ----------
         observed_networks : np.ndarray, optional
-            Observed network(s). Required for models with dyadic-dependent metrics
-            (e.g., NumberOfTriangles, Reciprocity). Optional for dyadic-independent
+            Observed network(s). Required for models with edge-dependent metrics
+            (e.g., NumberOfTriangles, Reciprocity). Optional for edge-independent
             models (e.g., NumberOfEdges, InDegree, OutDegree).
             If provided as 3D array, uses the first network (observed_networks[..., 0]).
         num_edges_per_job : int, optional
@@ -387,34 +393,34 @@ class ERGM():
         Raises
         ------
         ValueError
-            If observed_networks is None and the model contains dyadic-dependent metrics.
+            If observed_networks is None and the model contains edge-dependent metrics.
         ValueError
-            If distributed optimization is enabled for a model with dyadic-dependent metrics.
+            If distributed optimization is enabled for a model with edge-dependent metrics.
 
         Notes
         -----
-        - For dyadic-independent models, observed_networks can be None as edge probabilities
+        - For edge-independent models, observed_networks can be None as edge probabilities
           don't depend on network structure.
-        - Distributed computation (via _is_distributed_optimization) requires dyadic independence.
+        - Distributed computation (via _is_distributed_optimization) requires edge independence.
         """
         logger.debug("Calculating MPLE prediction")
 
-        # Check for dyadic dependence requirements
-        is_dyadic_independent = not self._metrics_collection._has_dyadic_dependent_metrics
+        # Check for edge dependence requirements
+        is_edge_independent = not self._metrics_collection._has_edge_dependent_metrics
 
-        if observed_networks is None and not is_dyadic_independent:
+        if observed_networks is None and not is_edge_independent:
             raise ValueError(
-                "observed_networks is required for models with dyadic-dependent metrics. "
-                "This model contains dyadic-dependent metrics: "
-                f"{[str(m) for m in self._metrics_collection.metrics if not m._is_dyadic_independent]}"
+                "observed_networks is required for models with edge-dependent metrics. "
+                "This model contains edge-dependent metrics: "
+                f"{[str(m) for m in self._metrics_collection.metrics if not m._is_edge_independent]}"
             )
 
         # Safe dimension check
         if observed_networks is not None and observed_networks.ndim == 3:
             observed_networks = observed_networks[..., 0]
 
-        # Check cache for dyadic-independent models
-        if is_dyadic_independent and self._exact_average_mat is not None:
+        # Check cache for edge-independent models
+        if is_edge_independent and self._exact_average_mat is not None:
             return self._exact_average_mat.copy()
 
         if self._is_distributed_optimization:
@@ -428,13 +434,13 @@ class ERGM():
         else:
             Xs = self._metrics_collection.prepare_mple_regressors(observed_networks)
             pred = calc_logistic_regression_predictions(Xs, self._thetas).flatten()
-        if is_dyadic_independent:
+        if is_edge_independent:
             self._exact_average_mat = self._rearrange_prediction_to_av_mat(pred)
             return self._exact_average_mat.copy()
         return self._rearrange_prediction_to_av_mat(pred)
 
     def _do_MPLE(self, theta_init_method):
-        if not self._metrics_collection._has_dyadic_dependent_metrics or theta_init_method == ThetaInitMethod.MPLE:
+        if not self._metrics_collection._has_edge_dependent_metrics or theta_init_method == ThetaInitMethod.MPLE:
             return True
         return False
 
@@ -483,16 +489,16 @@ class ERGM():
             )
         else:
             raise ValueError(
-                "Cannot sample exactly from a model that has dependence that not comes from reciprocity"
+                "Cannot sample exactly from a dyad-dependent model"
             )
 
     def _generate_mple_based_seed(self) -> np.ndarray:
         """
         Generate a seed network for MCMC sampling using MPLE predictions.
 
-        For dyadic-independent models: uses get_mple_prediction() directly.
-        For reciprocity models: uses get_mple_reciprocity_prediction().
-        For other dyadic-dependent models (MCMLE): uses get_mple_prediction()
+        For edge-independent models: uses get_mple_prediction() directly.
+        For MPLE_RECIPROCITY (dyad-independent) models: uses get_mple_reciprocity_prediction().
+        For dyad-dependent models (MCMLE): uses get_mple_prediction()
         with a pseudo-observed ER(0.5) network to compute change statistics.
 
         Returns
@@ -521,7 +527,7 @@ class ERGM():
 
     def get_mple_reciprocity_prediction(self):
         """
-        Get the dyadic state probability distributions for reciprocity models.
+        Get the dyadic state probability distributions for MPLE_RECIPROCITY (directed, dyad-independent) models.
 
         Returns the probability distribution over the four possible dyadic states
         (no edges, i->j only, j->i only, or reciprocal) for each node pair.
@@ -534,18 +540,18 @@ class ERGM():
         Raises
         ------
         NotImplementedError
-            If the model is independent or has dependencies between non-reciprocal edges.
+            If the model's optimization scheme isn't MPLE_RECIPROCITY (it is edge-independent, undirected, or
+            dyad-dependent).
         """
-        if self._metrics_collection.choose_optimization_scheme() == OptimizationScheme.MPLE_RECIPROCITY:
-            if self._exact_dyadic_distributions is None:
-                Xs = self._metrics_collection.prepare_mple_reciprocity_regressors()
-                self._exact_dyadic_distributions = predict_multi_class_logistic_regression(Xs, self._thetas)
-            return self._exact_dyadic_distributions
-        else:
+        if self._metrics_collection.choose_optimization_scheme() != OptimizationScheme.MPLE_RECIPROCITY:
             raise NotImplementedError(
-                "get_mple_reciprocity_prediction can only be used for models containing reciprocity, and are otherwise "
-                "dyadic independent."
+                "get_mple_reciprocity_prediction can only be used for directed models that are edge-dependent but "
+                "dyad-independent (optimization scheme MPLE_RECIPROCITY)."
             )
+        if self._exact_dyadic_distributions is None:
+            Xs = self._metrics_collection.prepare_mple_reciprocity_regressors()
+            self._exact_dyadic_distributions = predict_multi_class_logistic_regression(Xs, self._thetas)
+        return self._exact_dyadic_distributions
 
     def calc_model_log_likelihood(
             self,
@@ -557,8 +563,8 @@ class ERGM():
         Calculate the log-likelihood of observed network(s) under the fitted model.
 
         This method computes the log-likelihood for models fitted with MPLE or MPLE_RECIPROCITY.
-        For dyadic independent models (MPLE), it uses the exact probability predictions.
-        For reciprocity models, it uses the dyadic state distributions.
+        For edge-independent models (MPLE), it uses the exact probability predictions.
+        For MPLE_RECIPROCITY (dyad-independent) models, it uses the dyadic state distributions.
 
         Parameters
         ----------
@@ -580,7 +586,7 @@ class ERGM():
         ValueError
             If network dimensions are incorrect, or the network is non-binary or contains self-loops.
         NotImplementedError
-            If model has dependencies other than reciprocity.
+            If the model is dyad-dependent.
         """
         if observed_network.ndim != 2:
             raise ValueError(f"Expected a single connectivity matrix of shape (n, n), got {observed_network.shape}")
@@ -596,6 +602,7 @@ class ERGM():
                 Xs = self._metrics_collection.prepare_mple_regressors()
                 preds = calc_logistic_regression_predictions(Xs, self._thetas).flatten()
                 self._exact_average_mat = self._rearrange_prediction_to_av_mat(preds)
+                preds = preds.reshape(-1, 1)
             log_like = calc_logistic_regression_predictions_log_likelihood(
                 preds,
                 flatten_square_matrix_to_edge_list(observed_network, self._is_directed)[mask].reshape(-1, 1),
@@ -605,7 +612,7 @@ class ERGM():
 
             # In case the user asks for individual likelihoods, return them in a format of a matrix.
             if reduction == Reduction.NONE:
-                return self._rearrange_prediction_to_av_mat(log_like)
+                return self._rearrange_prediction_to_av_mat(log_like.flatten())
             return log_like
 
         elif model_type == OptimizationScheme.MPLE_RECIPROCITY:
@@ -619,16 +626,16 @@ class ERGM():
                 log_base=log_base,
             )
         else:
-            raise NotImplementedError("Currently supporting likelihood calculations for models that are synaptic "
-                                      "independent or with reciprocal synapses dependent")
+            raise NotImplementedError("Currently supporting likelihood calculations only for edge-independent or "
+                                      "dyad-independent models")
 
     def calc_model_entropy(self, reduction: Reduction = Reduction.SUM, eps: float = 1e-10):
         """
         Calculate the entropy of the fitted ERGM model.
 
         Entropy measures the uncertainty in the model's probability distribution.
-        For dyadic independent models, computes entropy from edge probabilities.
-        For reciprocity models, computes entropy from dyadic state distributions.
+        For edge-independent models, computes entropy from edge probabilities.
+        For MPLE_RECIPROCITY (dyad-independent) models, computes entropy from dyadic state distributions.
 
         Parameters
         ----------
@@ -645,7 +652,7 @@ class ERGM():
         Raises
         ------
         NotImplementedError
-            If model has dependencies other than reciprocity.
+            If the model is dyad-dependent.
         """
         model_type = self._metrics_collection.choose_optimization_scheme()
         if model_type == OptimizationScheme.MPLE:
@@ -658,8 +665,7 @@ class ERGM():
             return calc_entropy_dyads_dists(exact_dyads_dist, reduction=reduction, eps=eps)
         else:
             raise NotImplementedError(
-                "Currently supporting entropy calculations for models that are synaptic independent or with reciprocal "
-                "synapses dependent"
+                "Currently supporting entropy calculations only for edge-independent or dyad-independent models"
             )
 
     def _validate_reshape_edge_weights(
@@ -781,7 +787,7 @@ class ERGM():
 
         theta_init_method : ThetaInitMethod or str
             The method to initialize the theta values. Options: "uniform", "mple", "use_existing".
-            The MPLE method can be used even for dyadic dependent models, since it serves as a good starting point for the MCMLE.
+            The MPLE method can be used even for edge-dependent models, since it serves as a good starting point for the MCMLE.
             *Defaults to ThetaInitMethod.MPLE*.
 
         mcmc_burn_in : int
@@ -853,6 +859,8 @@ class ERGM():
         """
         self._validate_networks(observed_networks)
 
+        self._discard_stored_predictions()
+
         if seed is not None:
             set_seed(seed)
 
@@ -873,8 +881,9 @@ class ERGM():
                 return OptimizationResult(success=success)
         elif optimization_scheme == OptimizationScheme.MPLE_RECIPROCITY:
             if not self._is_directed:
-                raise ValueError("There is not meaning for reciprocity in undirected graphs, "
-                                 "can't perform MPLE_RECIPROCITY optimization.")
+                raise ValueError("The MPLE_RECIPROCITY optimization scheme is for models in which the edges i->j and "
+                                 "j->i depend on each other, which is possible only in directed networks. This model "
+                                 "is undirected, use OptimizationScheme.AUTO to choose a suitable scheme.")
             self._thetas, success = self._mple_reciprocity_fit(observed_networks,
                                                                optimization_method=mple_optimization_method)
             logger.info("Done training model using MPLE_RECIPROCITY")
@@ -971,6 +980,8 @@ class ERGM():
             if convergence_results.success:
                 break
 
+        # Predictions stored while choosing the seed network correspond to the initial thetas.
+        self._discard_stored_predictions()
         return convergence_results
 
     def get_mcmc_diagnostics(self, sampled_networks=None, observed_network=None):

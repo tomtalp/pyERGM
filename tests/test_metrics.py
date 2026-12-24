@@ -1,4 +1,5 @@
 import unittest
+from functools import partial
 from unittest.mock import patch, MagicMock
 
 import numpy as np
@@ -289,63 +290,6 @@ class TestNumberOfTrianglesDirected(unittest.TestCase):
         np.testing.assert_array_equal(res, expected_cycles)
 
 
-class TestReciprocity(unittest.TestCase):
-    def test_calculate(self):
-        metrics = [Reciprocity()]
-        n = 3
-        collection = MetricsCollection(metrics, is_directed=True, n_nodes=n)
-
-        matrices_to_test = [
-            {
-                "W": np.array([
-                    [0, 0, 1],
-                    [1, 0, 0],
-                    [0, 1, 0]
-                ]),
-                "expected_recip": np.array([0, 0, 0])
-            },
-            {
-                "W": np.array([
-                    [0, 0, 1],
-                    [1, 0, 0],
-                    [1, 1, 0]
-                ]),
-                "expected_recip": np.array([0, 1, 0])
-            },
-            {
-                "W": np.array([
-                    [0, 1, 1],
-                    [1, 0, 1],
-                    [1, 1, 0]
-                ]),
-                "expected_recip": np.array([1, 1, 1])
-            }
-        ]
-
-        for test_data in matrices_to_test:
-            W = test_data["W"]
-            expected_reciprocity_vector = test_data["expected_recip"]
-            g_y = collection.calculate_statistics(W)
-            self.assertTrue(np.array_equal(g_y, expected_reciprocity_vector))
-
-        n = 30
-        collection = MetricsCollection(metrics, is_directed=True, n_nodes=n)
-        W = np.random.randint(0, 2, (n, n))
-
-        total_edges = np.sum(W)
-
-        reciprocity_vector = collection.calculate_statistics(W)
-        total_reciprocity = np.sum(reciprocity_vector)
-
-        reciprocty_fraction = total_reciprocity / total_edges
-
-        # Calculate reciprocity directly: fraction of edges that are reciprocated
-        # Reciprocated edges are where both W[i,j] and W[j,i] are 1
-        reciprocated_edges = np.sum(W * W.T) / 2
-        expected_reciprocity = reciprocated_edges / total_edges
-        self.assertEqual(reciprocty_fraction, expected_reciprocity)
-
-
 class TestDegreeMetrics(unittest.TestCase):
     def test_calculate(self):
         W = np.array([
@@ -590,6 +534,12 @@ class TestDegreeMetrics(unittest.TestCase):
         undirected_degree.calculate_mple_regressors(Xs, np.arange(n, dtype=int), mask, None)
         self.assertTrue(np.allclose(Xs, self.get_expected_Xs_undirected_degs(n)))
 
+    def test_mple_regressors_non_consecutive_columns_raise(self):
+        n = 4
+        mask = np.ones(n ** 2 - n, dtype=bool)
+        with self.assertRaisesRegex(ValueError, "consecutive"):
+            InDegree().calculate_mple_regressors(np.zeros((mask.size, n + 1)), np.array([0, 1, 2, 4]), mask, None)
+
     def test_in_degree_mple_regressors_masked_ignored_indices(self):
         n = 50
         ignored_indices = [0, 5, 11, 23]
@@ -640,8 +590,7 @@ class TestDegreeMetrics(unittest.TestCase):
         set_seed(384976)
         ignored_indices = np.random.choice(n, 12, replace=False)
         undirected_degree_ignored_indices = UndirectedDegree(indices_from_user=ignored_indices)
-        global_mask = generate_binomial_tensor(net_size=n, num_samples=1)[..., -1]
-        global_mask = (global_mask + global_mask.T) // 2
+        global_mask = generate_binomial_tensor(net_size=n, num_samples=1, is_directed=False)[..., -1]
         global_mask = flatten_square_matrix_to_edge_list(global_mask, False).astype(bool)
         dummy_metrics_collection = MetricsCollection(
             metrics=[undirected_degree_ignored_indices], is_directed=False, n_nodes=n, mask=global_mask,
@@ -1391,15 +1340,15 @@ class TestNodeAttrSums(unittest.TestCase):
         node_attr = np.array([1, 2, 3, 4])
         metric_both = NodeAttrSum(node_attr, is_directed=True)
         expected_statistic = 3 + 4 + 6 + 4 + 6 + 7
-        self.assertEqual(expected_statistic, metric_both.calculate(W)[0])
+        self.assertEqual(expected_statistic, metric_both.calculate(W))
 
         metric_out = NodeAttrSumOut(node_attr)
         expected_statistic = 1 + 1 + 2 + 3 + 4 + 4
-        self.assertEqual(expected_statistic, metric_out.calculate(W)[0])
+        self.assertEqual(expected_statistic, metric_out.calculate(W))
 
         metric_in = NodeAttrSumIn(node_attr)
         expected_statistic = 1 + 2 + 2 + 3 + 3 + 4
-        self.assertEqual(expected_statistic, metric_in.calculate(W)[0])
+        self.assertEqual(expected_statistic, metric_in.calculate(W))
 
     def test_calculate_for_sample(self):
         n = 3
@@ -1456,6 +1405,22 @@ class TestNodeAttrSums(unittest.TestCase):
         calculated_stats_masked_sample = metric_in.calculate_for_sample(masked_sample)
         calculated_stats_with_mask = metric_in.calculate_for_sample(sample, mask)
         self.assertTrue(np.all(calculated_stats_with_mask == calculated_stats_masked_sample))
+
+    def test_non_contiguous_input(self):
+        n = 5
+        set_seed(73452)
+        node_attributes = np.random.rand(n)
+        for is_directed in (True, False):
+            metric = NodeAttrSum(node_attributes, is_directed=is_directed)
+            sample = generate_binomial_tensor(n, 4, is_directed=is_directed)
+            for label, calc, networks in [
+                ("slice", metric.calculate, sample[..., 0]),
+                ("transpose", metric.calculate, sample[..., 0].copy().T),
+                ("strided sample", metric.calculate_for_sample, sample[..., ::2]),
+            ]:
+                with self.subTest(is_directed=is_directed, input=label):
+                    self.assertFalse(networks.flags.c_contiguous)
+                    np.testing.assert_array_equal(calc(networks), calc(np.ascontiguousarray(networks)))
 
     def test_calc_change_score(self):
         W_off = np.zeros((3, 3))
@@ -1674,6 +1639,138 @@ class TestNodeAttrSums(unittest.TestCase):
         metric_both.calculate_mple_regressors(regressors, np.array([0]), edge_indices_mask=mask)
         self.assertTrue(np.all(regressors == expected_regressors_3_masked))
 
+
+class _MultiWeightAttrMetric(ExWeightNumEdges):
+    """An ExWeightNumEdges with several (symmetric) weight matrices that accepts `indices_from_user`."""
+
+    def __init__(self, exogenous_attr, is_directed, indices_from_user=None):
+        self._indices_from_user = indices_from_user
+        super().__init__(exogenous_attr)
+        self._is_directed = is_directed
+
+    def _calc_edge_weights(self):
+        a = np.asarray(self.exogenous_attr, dtype=float)
+        self.edge_weights = np.stack([np.add.outer(a, a), np.outer(a, a), np.add.outer(a ** 2, a ** 2)])
+        self.edge_weights[:, np.arange(a.size), np.arange(a.size)] = 0
+
+    def _get_num_weight_mats(self):
+        return 3
+
+    def __str__(self):
+        return "multi_weight_attr"
+
+
+class TestIgnoredIndices(unittest.TestCase):
+    """
+    Ignoring statistics is equivalent to calculating all of them and dropping the ignored ones, for every metric that
+    supports ignored indices and every method that filters them.
+    """
+    n_nodes = 9
+    node_types = ["A", "B", "C", "B", "A", "C", "A", "B", "C"]
+    node_attr = np.linspace(0.3, 2.1, n_nodes)
+
+    # (metric constructor that accepts `indices_from_user`, is_directed)
+    degree_cases = [(InDegree, True), (OutDegree, True), (UndirectedDegree, False)]
+    maskable_cases = degree_cases + [
+        (partial(NumberOfEdgesTypesDirected, node_types), True),
+        (partial(NumberOfEdgesTypesUndirected, node_types), False),
+        (partial(_MultiWeightAttrMetric, node_attr, True), True),
+        (partial(_MultiWeightAttrMetric, node_attr, False), False),
+    ]
+    all_cases = maskable_cases + [(Reciprocity, True)]
+
+    def setUp(self):
+        set_seed(9348)
+
+    def _make_collection(self, make_metric, is_directed, indices_from_user=None, mask=None):
+        # The edges metric shifts the features of the tested metric, so that they don't start at column 0.
+        edges_metric = NumberOfEdgesDirected() if is_directed else NumberOfEdgesUndirected()
+        return MetricsCollection([edges_metric, make_metric(indices_from_user=indices_from_user)],
+                                 is_directed=is_directed, n_nodes=self.n_nodes, fix_collinearity=False, mask=mask)
+
+    def _draw_mask(self, is_directed):
+        return flatten_square_matrix_to_edge_list(self._draw_networks(1, is_directed)[..., 0], is_directed).astype(bool)
+
+    def _draw_networks(self, num_networks, is_directed):
+        return generate_binomial_tensor(self.n_nodes, num_networks, is_directed=is_directed)
+
+    def _compare(self, cases, calculate, is_masked=False):
+        """
+        For each metric and each choice of ignored indices, assert that `calculate(collection, network)` of a
+        collection that ignores statistics equals that of a collection with all statistics, trimmed post hoc.
+        `calculate` returns an array with the statistics along its last axis.
+        """
+        for make_metric, is_directed in cases:
+            mask = self._draw_mask(is_directed) if is_masked else None
+            full = self._make_collection(make_metric, is_directed, mask=mask)
+            num_edges_features, num_metric_features = full.features_per_metric
+            last = int(num_metric_features) - 1
+            net = self._draw_networks(1, is_directed)[..., 0]
+            for ignored in ([0], [1], [last], [0, last]):
+                with self.subTest(metric=str(full.metrics[1]), is_directed=is_directed, ignored=ignored,
+                                  is_masked=is_masked):
+                    filtered = self._make_collection(make_metric, is_directed, ignored, mask)
+                    trimmed = np.delete(calculate(full, net), num_edges_features + np.array(ignored), axis=-1)
+                    np.testing.assert_array_equal(calculate(filtered, net), trimmed)
+
+    def test_parameter_names(self):
+        self._compare(self.all_cases, lambda collection, net: np.array(collection.get_parameter_names()))
+
+    def test_calculate(self):
+        self._compare(self.all_cases,
+                      lambda collection, net: np.hstack([metric.calculate(net) for metric in collection.metrics]))
+
+    def test_calculate_for_sample(self):
+        def calculate(collection, net):
+            sample = np.stack([net, np.zeros_like(net), 1 - np.eye(self.n_nodes, dtype=net.dtype)], axis=-1)
+            return collection.calculate_sample_statistics(sample).T
+
+        self._compare(self.all_cases, calculate)
+        self._compare(self.maskable_cases, calculate, is_masked=True)
+
+    def test_calc_change_score(self):
+        edges = [(i, j) for i in range(self.n_nodes) for j in range(self.n_nodes) if i != j]
+        self._compare(self.all_cases, lambda collection, net: np.array(
+            [collection.calc_change_scores(net, edge) for edge in edges]))
+
+    def test_mple_regressors(self):
+        for edge_indices_lims in (None, (3, 11)):
+            def calculate(collection, net):
+                return collection.prepare_mple_regressors(net, edge_indices_lims)
+
+            self._compare(self.all_cases, calculate)
+            self._compare(self.maskable_cases, calculate, is_masked=True)
+
+    def test_mple_reciprocity_regressors(self):
+        directed_cases = [case for case in self.all_cases if case[1]]
+        self._compare(directed_cases, lambda collection, net: collection.prepare_mple_reciprocity_regressors())
+
+    def test_bootstrapped_features(self):
+        def calculate(collection, net):
+            set_seed(5120)  # the same random splits of the network for both collections
+            return collection.bootstrap_observed_features(net, num_subsamples=10).T
+
+        self._compare(self.degree_cases, calculate)
+
+
+class TestSingleStatisticShapes(unittest.TestCase):
+    def test_scalar_per_network(self):
+        n, num_networks = 4, 3
+        attr = np.arange(1, n + 1)
+        metrics = [
+            NumberOfEdgesDirected(), NumberOfEdgesUndirected(), TotalReciprocity(), NumberOfTrianglesDirected(),
+            NumberOfTrianglesUndirected(), NodeAttrSum(attr, is_directed=True), NodeAttrSum(attr, is_directed=False),
+            NodeAttrSumOut(attr), NodeAttrSumIn(attr), SumDistancesConnectedNeurons(attr, is_directed=True),
+            SumDistancesConnectedNeurons(attr, is_directed=False),
+        ]
+        for metric in metrics:
+            with self.subTest(metric=str(metric), is_directed=metric._is_directed):
+                sample = generate_binomial_tensor(n, num_networks, is_directed=metric._is_directed)
+                self.assertEqual(metric.calculate_for_sample(sample).shape, (num_networks,))
+                self.assertEqual(np.ndim(metric.calculate(sample[..., 0])), 0)
+                self.assertEqual(np.ndim(metric.calc_change_score(sample[..., 0], (0, 1))), 0)
+
+
 class TestMetricsCollection(unittest.TestCase):
 
     def test_get_effective_feature_count(self):
@@ -1890,6 +1987,19 @@ class TestMetricsCollection(unittest.TestCase):
                                            fix_collinearity=True, collinearity_fixer_sample_size=10)
         self.assertEqual(spy.call_args.args[1], 2 * 2 * n)
         self.assertEqual(collection.num_of_features, 2 * n - 1)
+
+    def test_calc_statistics_for_binomial_tensor_local(self):
+        """The sample is drawn by generate_binomial_tensor with the collection's directedness and the given p."""
+        n, num_samples, p, seed = 30, 200, 0.2, 3498761
+        for is_directed, edges_metric in [(True, NumberOfEdgesDirected()), (False, NumberOfEdgesUndirected())]:
+            with self.subTest(is_directed=is_directed):
+                collection = MetricsCollection([edges_metric], is_directed=is_directed, n_nodes=n,
+                                               fix_collinearity=False)
+                set_seed(seed)
+                statistics = collection.calc_statistics_for_binomial_tensor_local(num_samples, p=p)
+                set_seed(seed)
+                sample = generate_binomial_tensor(n, num_samples, p=p, is_directed=is_directed)
+                np.testing.assert_array_equal(statistics, collection.calculate_sample_statistics(sample))
 
     def test_calculate_statistics(self):
         # Test undirected graphs
@@ -2396,6 +2506,62 @@ class TestTotalReciprocity(unittest.TestCase):
 
 class TestReciprocity(unittest.TestCase):
     """Tests for Reciprocity metric methods."""
+
+    def test_calculate(self):
+        metrics = [Reciprocity()]
+        n = 3
+        collection = MetricsCollection(metrics, is_directed=True, n_nodes=n)
+
+        matrices_to_test = [
+            {
+                "W": np.array([
+                    [0, 0, 1],
+                    [1, 0, 0],
+                    [0, 1, 0]
+                ]),
+                "expected_recip": np.array([0, 0, 0])
+            },
+            {
+                "W": np.array([
+                    [0, 0, 1],
+                    [1, 0, 0],
+                    [1, 1, 0]
+                ]),
+                "expected_recip": np.array([0, 1, 0])
+            },
+            {
+                "W": np.array([
+                    [0, 1, 1],
+                    [1, 0, 1],
+                    [1, 1, 0]
+                ]),
+                "expected_recip": np.array([1, 1, 1])
+            }
+        ]
+
+        for test_data in matrices_to_test:
+            W = test_data["W"]
+            expected_reciprocity_vector = test_data["expected_recip"]
+            g_y = collection.calculate_statistics(W)
+            self.assertTrue(np.array_equal(g_y, expected_reciprocity_vector))
+
+        n = 30
+        collection = MetricsCollection(metrics, is_directed=True, n_nodes=n)
+        W = np.random.randint(0, 2, (n, n))
+        np.fill_diagonal(W, 0)
+
+        total_edges = np.sum(W)
+
+        reciprocity_vector = collection.calculate_statistics(W)
+        total_reciprocity = np.sum(reciprocity_vector)
+
+        reciprocty_fraction = total_reciprocity / total_edges
+
+        # Calculate reciprocity directly: fraction of edges that are reciprocated
+        # Reciprocated edges are where both W[i,j] and W[j,i] are 1
+        reciprocated_edges = np.sum(W * W.T) / 2
+        expected_reciprocity = reciprocated_edges / total_edges
+        self.assertEqual(reciprocty_fraction, expected_reciprocity)
 
     def test_reciprocity_calc_change_score(self):
         """Test change score calculation for Reciprocity."""
