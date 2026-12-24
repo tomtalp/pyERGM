@@ -1195,31 +1195,17 @@ class NumberOfEdgesTypes(Metric):
         # Get the type pair (edge type) index for every entry in the matrix, formatted as Xs (as if the matrix is
         # flattened).
         flattened_edge_type_idx_assignment = self._get_flattened_edge_type_idx_assignment()
-        # For each row in Xs (which denotes and entry in the adjacency matrix), update the right column (columns
-        # correspond to entries in the feature vector) - the column with the index of the corresponding type pair (the
-        # pair of nodes of this entry in the adjacency matrix) in the list of type pairs.
-        type_pair_indices_in_metric_cols = flattened_edge_type_idx_assignment[edge_indices_mask]
-        # Sum up ignored indices up to each type pair, to subtract the number of ignored indices up to each idx when
-        # populating the full Xs that is already indexed such that ignored indices are absent.
-        if self._indices_to_ignore is not None:
-            ignored_indices_compensation = np.cumsum(self._indices_to_ignore).astype(int)
+        edge_types = flattened_edge_type_idx_assignment[edge_indices_mask]
+        if self._indices_to_ignore is None:
+            kept_features = np.ones(self._get_total_feature_count(), dtype=bool)
         else:
-            ignored_indices_compensation = np.zeros(self._get_total_feature_count(), dtype=int)
+            kept_features = ~self._indices_to_ignore
 
-        # Compensate for ignored indices - transform the indexing from the full metric to the metric with ignored
-        # indices by subtracting the number of ignored indices up to each entry
-        type_pair_indices_in_metric_cols_ignored_idx_comp = (
-                type_pair_indices_in_metric_cols - ignored_indices_compensation[type_pair_indices_in_metric_cols]
-        )
-        # Extract a mask of Xs rows with non-ignored features changes (these rows should be updated in Xs. Others
-        # shouldn't be updated - they are ignored). These are exactly the rows for which the index of the columns to
-        # update after compensation (which stands for type pair index) is non-negative (i.e., the type pair is not]
-        # ignored).
-        non_ignored_mask = type_pair_indices_in_metric_cols_ignored_idx_comp >= 0
-        type_pair_indices_in_metric_collection_Xs_cols = feature_col_indices[
-            type_pair_indices_in_metric_cols_ignored_idx_comp[non_ignored_mask]
-        ]
-        Xs_out[non_ignored_mask, type_pair_indices_in_metric_collection_Xs_cols] = 1
+        # The column of each kept feature among this metric's columns in Xs, which has no columns for ignored features.
+        # Entries of ignored features are meaningless, so rows of edges with an ignored type are dropped before using it.
+        col_of_feature = np.cumsum(kept_features) - 1
+        rows = np.where(kept_features[edge_types])[0]
+        Xs_out[rows, feature_col_indices[col_of_feature[edge_types[rows]]]] = 1
 
 
 class NumberOfEdgesTypesUndirected(NumberOfEdgesTypes):
