@@ -955,6 +955,8 @@ class ExWeightNumEdges(Metric):
     """
 
     def __init__(self, exogenous_attr: Sequence[Any], name: str | None = None):
+        if isinstance(exogenous_attr, pd.Series):
+            exogenous_attr = exogenous_attr.tolist()
         super().__init__(name=name)
         self.exogenous_attr = exogenous_attr
         self.edge_weights = None
@@ -1083,6 +1085,8 @@ class NumberOfEdgesTypes(Metric):
         raise NotImplementedError(NumberOfEdgesTypes.not_implemented_error_message)
 
     def __init__(self, exogenous_attr: Sequence[Any], indices_from_user=None, name: str | None = None):
+        if isinstance(exogenous_attr, pd.Series):
+            exogenous_attr = exogenous_attr.tolist()
         self.exogenous_attr = exogenous_attr
 
         self.unique_types = sorted(list(set(self.exogenous_attr)))
@@ -1388,6 +1392,38 @@ class SumDistancesConnectedNeurons(ExWeightNumEdges):
 
     def __str__(self):
         return "sum_distances_connected_neurons"
+
+
+class NodeMatch(ExWeightNumEdges):
+    """
+    Number of edges whose two endpoints have the same value of a categorical node attribute.
+
+    Equivalent to `nodematch(attr)` in R's ergm package (with the default `diff=FALSE`): a single statistic, however
+    many categories there are. For a separate parameter for each pair of types, use `NumberOfEdgesTypesDirected` or
+    `NumberOfEdgesTypesUndirected`.
+
+    Parameters
+    ----------
+    exogenous_attr : Sequence[Any]
+        The category (string or number) of each node, e.g. a list, np.ndarray or pd.Series.
+    is_directed : bool
+        Whether the network is directed.
+    """
+
+    def __init__(self, exogenous_attr: Sequence[Any], is_directed: bool, name: str | None = None):
+        super().__init__(exogenous_attr, name=name)
+        self._is_directed = is_directed
+
+    def _calc_edge_weights(self):
+        attr = np.asarray(self.exogenous_attr)
+        self.edge_weights = (attr[:, None] == attr[None, :]).astype(float)[None]
+        self.edge_weights[0][np.diag_indices(len(attr))] = 0
+
+    def _get_num_weight_mats(self):
+        return 1
+
+    def __str__(self):
+        return "node_match"
 
 
 class NodeAttrSum(ExWeightNumEdges):

@@ -119,6 +119,7 @@ As with the built-in metrics, the indices passed to the constructor take effect 
 Metrics that use exogenous variables are based on the same principles as the previous example. The only difference is that the `__init__` method now receives a collection of exogenous variables that will be used in the `calculate_for_sample` function. 
 
 As an example, let's create a directed metric that receives an exogenous type for each node, and counts the number of connections between nodes of the same type - 
+(This is for illustration; the built-in `NodeMatch` metric already calculates this statistic.)
 
 ```python
 import numpy as np

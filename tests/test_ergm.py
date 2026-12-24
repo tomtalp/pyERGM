@@ -316,6 +316,26 @@ class TestERGM(unittest.TestCase):
         for inferred_proba, real_density in zip(inferred_probas_per_type_pairs, real_densities_per_type):
             self.assertAlmostEqual(inferred_proba, real_density, places=7)
 
+    def test_MPLE_node_match(self):
+        """
+        At the maximum likelihood solution, the expected value of each statistic under the model equals its observed
+        value. Check this for both statistics in the model: the number of edges and the number of matching edges.
+        """
+        W = np.array([
+            [0, 0, 0, 1],
+            [1, 0, 0, 0],
+            [0, 0, 0, 0],
+            [1, 0, 1, 0]
+        ])
+        node_match = NodeMatch(["A", "A", "B", "B"], is_directed=True)
+        model = ERGM(W.shape[0], [NumberOfEdgesDirected(), node_match], is_directed=True)
+        result = model.fit(W, optimization_scheme=OptimizationScheme.MPLE)
+
+        self.assertTrue(result.success)
+        probas = model.get_mple_prediction(W)
+        self.assertAlmostEqual(probas.sum(), W.sum(), places=5)
+        self.assertAlmostEqual(node_match.calculate(probas)[0], node_match.calculate(W)[0], places=5)
+
     def test_MPLE_convergence_with_auto_LR_decay(self):
         n = 4
 
