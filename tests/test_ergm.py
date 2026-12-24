@@ -703,8 +703,11 @@ class TestERGM(unittest.TestCase):
 
     def test_log_likelihood_after_forced_mple_reciprocity_fit_of_independent_model(self):
         """
-        An edges-only model fit with a forced MPLE_RECIPROCITY scheme has the log-likelihood of a model with the same
-        thetas whose edge probabilities were computed by get_mple_prediction.
+        The log-likelihood of an edge-independent model is the same whether or not its edge probabilities are cached.
+
+        Fitting such a model with MPLE caches its edge probabilities, but forcing MPLE_RECIPROCITY on it doesn't, so
+        calc_model_log_likelihood has to calculate them. The reference model has the same thetas, and caches the edge
+        probabilities before the likelihood is calculated (by calling get_mple_prediction).
         """
         set_seed(4321)
         n_nodes = 30

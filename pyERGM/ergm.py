@@ -537,16 +537,15 @@ class ERGM():
             If the model's optimization scheme isn't MPLE_RECIPROCITY (it is edge-independent, undirected, or
             dyad-dependent).
         """
-        if self._metrics_collection.choose_optimization_scheme() == OptimizationScheme.MPLE_RECIPROCITY:
-            if self._exact_dyadic_distributions is None:
-                Xs = self._metrics_collection.prepare_mple_reciprocity_regressors()
-                self._exact_dyadic_distributions = predict_multi_class_logistic_regression(Xs, self._thetas)
-            return self._exact_dyadic_distributions
-        else:
+        if self._metrics_collection.choose_optimization_scheme() != OptimizationScheme.MPLE_RECIPROCITY:
             raise NotImplementedError(
                 "get_mple_reciprocity_prediction can only be used for directed models that are edge-dependent but "
                 "dyad-independent (optimization scheme MPLE_RECIPROCITY)."
             )
+        if self._exact_dyadic_distributions is None:
+            Xs = self._metrics_collection.prepare_mple_reciprocity_regressors()
+            self._exact_dyadic_distributions = predict_multi_class_logistic_regression(Xs, self._thetas)
+        return self._exact_dyadic_distributions
 
     def calc_model_log_likelihood(
             self,
@@ -874,8 +873,9 @@ class ERGM():
                 return OptimizationResult(success=success)
         elif optimization_scheme == OptimizationScheme.MPLE_RECIPROCITY:
             if not self._is_directed:
-                raise ValueError("MPLE_RECIPROCITY models the 4 states of a directed dyad, so it can't be used for "
-                                 "undirected graphs.")
+                raise ValueError("The MPLE_RECIPROCITY optimization scheme is for models in which the edges i->j and "
+                                 "j->i depend on each other, which is possible only in directed networks. This model "
+                                 "is undirected, use OptimizationScheme.AUTO to choose a suitable scheme.")
             self._thetas, success = self._mple_reciprocity_fit(observed_networks,
                                                                optimization_method=mple_optimization_method)
             logger.info("Done training model using MPLE_RECIPROCITY")

@@ -355,8 +355,7 @@ class ModelBootstrapTester(ConvergenceTester):
 
         for cur_subsam_idx in range(self._num_model_sub_samples):
             cur_subsample_feat = sub_samples_features[:, cur_subsam_idx, :]
-            # covariance_matrix_estimation (numba) reshapes the mean, and numba reshapes only contiguous arrays; this
-            # column is contiguous only because mean(axis=2) happens to return F-order.
+            # numba supports reshape only on contiguous arrays.
             cur_subsample_feat_mean = np.ascontiguousarray(mean_per_subsample[:, cur_subsam_idx])
             model_covariance_matrix = covariance_matrix_estimation(
                 cur_subsample_feat, cur_subsample_feat_mean, method=self._cov_mat_est_method

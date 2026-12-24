@@ -202,7 +202,7 @@ TODO
 ## Testing your metric
 It is recommended that you test the behavior of your metric to ensure that it behaves as expected. This can be done by writing simple test functions and running them on a variety of graphs. Some things to consider when testing your metric -
 
-* Does the `calculate` method return the correct results? Does `calculate_for_sample` return, for a sample of graphs stacked along the last axis, the same results as `calculate` on each graph separately?
+* Does the `calculate_for_sample` method return the correct results, including for a sample of several graphs?
 * Does a metric with multiple statistics implement `_get_total_feature_count()` and correctly handle ignored indices? Namely, does it allow for the exclusion of certain statistics?
 * If the metric is edge dependent, is `_is_edge_independent` left `False`? If it is nevertheless dyad independent, does it set `_is_dyadic_independent = True` (allowing `MPLE_RECIPROCITY`), and are its change statistics for a dyad really unaffected by edges in other dyads?
 
