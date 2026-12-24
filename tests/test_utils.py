@@ -115,8 +115,10 @@ class TestGenerateBinomialTensor(unittest.TestCase):
     def test_edge_density_diagonal_and_symmetry(self):
         set_seed(8723465)
         n, num_samples = 30, 200
-        # Allowed deviation of the empirical density from p, in binomial standard errors.
-        num_std_errs = 5
+        # Allowed deviation of the empirical density from p, in binomial standard errors (about 0.001 here). A correct
+        # generator is within 2 standard errors for about 95% of the seeds, so a stricter bar would mostly test the
+        # choice of seed.
+        num_std_errs = 2
         for is_directed in [True, False]:
             for p in [0.2, 0.5]:
                 with self.subTest(is_directed=is_directed, p=p):
