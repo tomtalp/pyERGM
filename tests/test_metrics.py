@@ -1633,6 +1633,56 @@ class TestNodeAttrSums(unittest.TestCase):
         self.assertTrue(np.all(regressors == expected_regressors_3_masked))
 
 
+class TestNodeMatch(unittest.TestCase):
+    def setUp(self):
+        self.types = ["A", "A", "B", "B"]
+        self.W = np.array([
+            [0, 1, 1, 0],
+            [0, 0, 0, 1],
+            [1, 0, 0, 0],
+            [0, 1, 1, 0]
+        ])
+
+    def test_calculate(self):
+        W_undirected = np.maximum(self.W, self.W.T)
+        n = self.W.shape[0]
+        full = 1 - np.eye(n)
+        # W has the matching edges 0->1 and 3->2; W_undirected has {0, 1} and {2, 3}.
+        for is_directed, W, expected_sample in [(True, self.W, [2, 4, 0]), (False, W_undirected, [2, 2, 0])]:
+            with self.subTest(is_directed=is_directed):
+                metric = NodeMatch(self.types, is_directed=is_directed)
+                self.assertEqual(metric.calculate(W)[0], 2)
+                sample = np.stack([W, full, np.zeros((n, n))], axis=-1)
+                np.testing.assert_array_equal(metric.calculate_for_sample(sample), [expected_sample])
+
+    def test_calc_change_score(self):
+        for is_directed, W in [(True, self.W), (False, np.maximum(self.W, self.W.T))]:
+            metric = NodeMatch(self.types, is_directed=is_directed)
+            for i, j in zip(*np.triu_indices(W.shape[0], k=1)):
+                with self.subTest(is_directed=is_directed, edge=(i, j)):
+                    toggled = W.copy()
+                    toggled[i, j] = 1 - W[i, j]
+                    if not is_directed:
+                        toggled[j, i] = toggled[i, j]
+                    diff = metric.calculate(toggled) - metric.calculate(W)
+                    np.testing.assert_array_equal(metric.calc_change_score(W, (i, j)), diff)
+                    np.testing.assert_array_equal(metric.calc_change_score(toggled, (i, j)), -diff)
+
+    def test_equals_sum_of_same_type_counts(self):
+        types = ["A", "B", "C", "A", "B", "C", "A", "A"]
+        set_seed(8712)
+        sample = generate_binomial_tensor(len(types), 5, is_directed=True)
+        types_metric = NumberOfEdgesTypesDirected(types)
+        same_type = [a == b for a, b in types_metric.sorted_type_pairs]
+        expected = types_metric.calculate_for_sample(sample)[same_type].sum(axis=0)
+        np.testing.assert_array_equal(NodeMatch(types, is_directed=True).calculate_for_sample(sample)[0], expected)
+
+    def test_input_types(self):
+        for types in (self.types, np.array(self.types), pd.Series(self.types, index=[0, 2, 1, 3]), [1, 1, 2, 2]):
+            with self.subTest(input_type=type(types)):
+                self.assertEqual(NodeMatch(types, is_directed=True).calculate(self.W)[0], 2)
+
+
 class _MultiWeightAttrMetric(ExWeightNumEdges):
     """An ExWeightNumEdges with several (symmetric) weight matrices that accepts `indices_from_user`."""
 

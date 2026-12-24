@@ -42,6 +42,7 @@ says whether a metric is edge independent, dyad independent, or neither, which d
 
 | Metric | Directed | Undirected | Statistics | Independence | Description |
 |--------|----------|------------|------------|--------------|-------------|
+| `NodeMatch` | ✓ | ✓ | 1 | Edge | Count of edges whose two endpoints have the same value of a categorical attribute |
 | `NodeAttrSum` | ✓ | ✓ | 1 | Edge | Sum over edges `(i, j)` of `attr[i] + attr[j]` |
 | `NodeAttrSumOut` | ✓ | | 1 | Edge | Sum over edges `i -> j` of the source's attribute `attr[i]` |
 | `NodeAttrSumIn` | ✓ | | 1 | Edge | Sum over edges `i -> j` of the target's attribute `attr[j]` |

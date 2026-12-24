@@ -15,7 +15,7 @@ pyERGM.metrics.Metric.calculate(input: np.ndarray)
 
 **Returns**:
 
-* **result** (*scalar or np.ndarray*) - The calculated statistics. A metric with a single statistic (e.g., `NumberOfEdgesDirected`) returns a scalar, and a metric with multiple statistics (e.g., `InDegree`) returns a vector of length `num_statistics`. The metrics that weight edges by exogenous attributes (`NodeAttrSum`, `NodeAttrSumOut`, `NodeAttrSumIn` and `SumDistancesConnectedNeurons`) return a vector of length 1.
+* **result** (*scalar or np.ndarray*) - The calculated statistics. A metric with a single statistic (e.g., `NumberOfEdgesDirected`) returns a scalar, and a metric with multiple statistics (e.g., `InDegree`) returns a vector of length `num_statistics`. The metrics that weight edges by exogenous attributes (`NodeMatch`, `NodeAttrSum`, `NodeAttrSumOut`, `NodeAttrSumIn` and `SumDistancesConnectedNeurons`) return a vector of length 1.
 
 `calculate_for_sample(networks_sample)` receives a sample of graphs as an array of shape `(n, n, sample_size)`, and returns an array of shape `(sample_size,)` for a metric with a single statistic, or `(num_statistics, sample_size)` for a metric with multiple statistics (`(1, sample_size)` for the exogenous-weighted metrics above).
 

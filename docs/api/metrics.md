@@ -96,6 +96,10 @@ A collection of metrics that handles the calculation of network statistics.
 
 ## Node Attribute Metrics
 
+### NodeMatch
+
+::: pyERGM.metrics.NodeMatch
+
 ### NodeAttrSum
 
 ::: pyERGM.metrics.NodeAttrSum
