@@ -955,6 +955,8 @@ class ExWeightNumEdges(Metric):
     """
 
     def __init__(self, exogenous_attr: Sequence[Any], name: str | None = None):
+        if isinstance(exogenous_attr, pd.Series):
+            exogenous_attr = exogenous_attr.tolist()
         super().__init__(name=name)
         self.exogenous_attr = exogenous_attr
         self.edge_weights = None
@@ -1083,6 +1085,8 @@ class NumberOfEdgesTypes(Metric):
         raise NotImplementedError(NumberOfEdgesTypes.not_implemented_error_message)
 
     def __init__(self, exogenous_attr: Sequence[Any], indices_from_user=None, name: str | None = None):
+        if isinstance(exogenous_attr, pd.Series):
+            exogenous_attr = exogenous_attr.tolist()
         self.exogenous_attr = exogenous_attr
 
         self.unique_types = sorted(list(set(self.exogenous_attr)))

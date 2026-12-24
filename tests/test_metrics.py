@@ -1683,6 +1683,34 @@ class TestNodeMatch(unittest.TestCase):
                 self.assertEqual(NodeMatch(types, is_directed=True).calculate(self.W)[0], 2)
 
 
+class TestSeriesExogenousAttr(unittest.TestCase):
+    def test_series_is_read_by_position(self):
+        """A pd.Series whose index is not 0, 1, 2, ... gives the same results as a list with the same values."""
+        attr = [1, 1, 2, 2]
+        series = pd.Series(attr, index=[0, 2, 1, 3])
+        W = np.array([
+            [0, 1, 1, 0],
+            [0, 0, 0, 1],
+            [1, 0, 0, 0],
+            [0, 1, 1, 0]
+        ])
+        W_undirected = np.maximum(W, W.T)
+        for metric_class, kwargs, net in [
+            (NodeAttrSum, {"is_directed": True}, W),
+            (NodeAttrSumOut, {}, W),
+            (NodeAttrSumIn, {}, W),
+            (NodeMatch, {"is_directed": True}, W),
+            (NumberOfEdgesTypesDirected, {}, W),
+            (NumberOfEdgesTypesUndirected, {}, W_undirected),
+        ]:
+            with self.subTest(metric=metric_class.__name__):
+                expected, metric = metric_class(attr, **kwargs), metric_class(series, **kwargs)
+                np.testing.assert_array_equal(metric.calculate(net), expected.calculate(net))
+                for edge in zip(*np.triu_indices(W.shape[0], k=1)):
+                    np.testing.assert_array_equal(metric.calc_change_score(net, edge),
+                                                  expected.calc_change_score(net, edge))
+
+
 class _MultiWeightAttrMetric(ExWeightNumEdges):
     """An ExWeightNumEdges with several (symmetric) weight matrices that accepts `indices_from_user`."""
 
